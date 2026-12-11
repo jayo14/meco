@@ -1,148 +1,131 @@
-"""
-Discovery Centre API Routes for Meco Dashboard (Phase 8).
-"""
-from datetime import datetime, timezone
+"""Discovery Centre API: tokens as actually persisted by discovery + enrichment."""
 from typing import Optional
+
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import desc, func, select
+from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import TokenSummaryItem
-from app.database.models import Token, TokenDecisionDB, TokenMarketSnapshot, TokenSecurityProfile
+from app.database.models import (
+    Token,
+    TokenDecisionRecord,
+    TokenHolderSnapshot,
+    TokenMarketSnapshot,
+    TokenSecurityProfile,
+)
 from app.database.session import get_db
 
 router = APIRouter(prefix="/discovery", tags=["Discovery Centre"])
+
+
+def risk_level_expr():
+    """SQL risk bucket derived from the persisted security audit (unknown if never audited)."""
+    sec = TokenSecurityProfile
+    return case(
+        (sec.id.is_(None), "unknown"),
+        (Token.lifecycle_state == "suspicious", "critical"),
+        (sec.risk_score >= 70, "critical"),
+        ((sec.is_freezable.is_(True)) | (sec.risk_score >= 40), "high"),
+        ((sec.is_mintable.is_(True)) | (sec.risk_score >= 20), "medium"),
+        else_="low",
+    )
+
+
+def opportunity_from_scores(scores: dict | None) -> float | None:
+    try:
+        return float(((scores or {}).get("opportunity_quality") or {}).get("score"))
+    except (TypeError, ValueError):
+        return None
 
 
 @router.get("", response_model=list[TokenSummaryItem])
 async def list_discovered_tokens(
     db: AsyncSession = Depends(get_db),
     search: Optional[str] = Query(None, description="Search by name, symbol, or mint address"),
-    source: Optional[str] = Query(None, description="Filter by discovery source (pumpfun, telegram, dexscreener)"),
-    lifecycle: Optional[str] = Query(None, description="Filter by lifecycle state (new, active, graduated, dead)"),
-    risk: Optional[str] = Query(None, description="Filter by risk level (low, medium, high, critical)"),
-    sort_by: str = Query("discovered_at", description="Field to sort by"),
-    order: str = Query("desc", description="Sort order: asc or desc"),
+    source: Optional[str] = Query(None, description="Filter by first discovery source"),
+    lifecycle: Optional[str] = Query(None, description="Filter by lifecycle state"),
+    risk: Optional[str] = Query(None, description="low, medium, high, critical, unknown"),
+    sort_by: str = Query("discovered_at", description="discovered_at | liquidity"),
+    order: str = Query("desc", description="asc or desc"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ):
-    """
-    Search and filter live/persisted token discovery events with pool and risk badges.
-    """
-    items: list[TokenSummaryItem] = []
-
-    try:
-        stmt = (
-            select(
-                Token,
-                TokenMarketSnapshot,
-                TokenSecurityProfile,
-                TokenDecisionDB,
-            )
-            .outerjoin(TokenMarketSnapshot, Token.id == TokenMarketSnapshot.token_id)
-            .outerjoin(TokenSecurityProfile, Token.id == TokenSecurityProfile.token_id)
-            .outerjoin(TokenDecisionDB, Token.mint_address == TokenDecisionDB.mint_address)
+    # Latest row per token (portable: no DISTINCT ON), so joins never duplicate tokens.
+    latest_snap = (
+        select(TokenMarketSnapshot.token_id.label("token_id"), func.max(TokenMarketSnapshot.id).label("id"))
+        .group_by(TokenMarketSnapshot.token_id)
+        .subquery()
+    )
+    latest_hold = (
+        select(TokenHolderSnapshot.token_id.label("token_id"), func.max(TokenHolderSnapshot.id).label("id"))
+        .group_by(TokenHolderSnapshot.token_id)
+        .subquery()
+    )
+    latest_dec = (
+        select(
+            TokenDecisionRecord.mint_address.label("mint"),
+            func.max(TokenDecisionRecord.decision_timestamp).label("ts"),
         )
+        .group_by(TokenDecisionRecord.mint_address)
+        .subquery()
+    )
+    risk_expr = risk_level_expr().label("risk_level")
 
-        if search:
-            search_pattern = f"%{search.strip()}%"
-            stmt = stmt.where(
-                (Token.name.ilike(search_pattern))
-                | (Token.symbol.ilike(search_pattern))
-                | (Token.mint_address.ilike(search_pattern))
+    stmt = (
+        select(Token, TokenMarketSnapshot, TokenSecurityProfile, TokenHolderSnapshot, TokenDecisionRecord, risk_expr)
+        .outerjoin(latest_snap, latest_snap.c.token_id == Token.id)
+        .outerjoin(TokenMarketSnapshot, TokenMarketSnapshot.id == latest_snap.c.id)
+        .outerjoin(latest_hold, latest_hold.c.token_id == Token.id)
+        .outerjoin(TokenHolderSnapshot, TokenHolderSnapshot.id == latest_hold.c.id)
+        .outerjoin(TokenSecurityProfile, TokenSecurityProfile.token_id == Token.id)
+        .outerjoin(latest_dec, latest_dec.c.mint == Token.mint_address)
+        .outerjoin(
+            TokenDecisionRecord,
+            (TokenDecisionRecord.mint_address == latest_dec.c.mint)
+            & (TokenDecisionRecord.decision_timestamp == latest_dec.c.ts),
+        )
+    )
+    if search:
+        pat = f"%{search.strip()}%"
+        stmt = stmt.where(Token.name.ilike(pat) | Token.symbol.ilike(pat) | Token.mint_address.ilike(pat))
+    if source:
+        stmt = stmt.where(Token.first_discovery_source == source)
+    if lifecycle:
+        stmt = stmt.where(Token.lifecycle_state == lifecycle)
+    if risk:
+        stmt = stmt.where(risk_level_expr() == risk)
+
+    if sort_by == "liquidity":
+        col = TokenMarketSnapshot.liquidity_usd
+        stmt = stmt.order_by(col.asc().nulls_last() if order == "asc" else col.desc().nulls_last())
+    else:
+        stmt = stmt.order_by(
+            Token.first_discovered_at.asc() if order == "asc" else desc(Token.first_discovered_at)
+        )
+    stmt = stmt.limit(limit).offset(offset)
+
+    items: list[TokenSummaryItem] = []
+    for token, snap, sec, hold, dec, risk_level in (await db.execute(stmt)).all():
+        items.append(
+            TokenSummaryItem(
+                token_mint=token.mint_address,
+                token_id=token.id,
+                name=token.name,
+                symbol=token.symbol,
+                discovery_source=token.first_discovery_source or "unknown",
+                discovered_at=token.first_discovered_at,
+                first_seen_price_usd=None,
+                current_price_usd=snap.price_usd if snap else None,
+                pool_liquidity_usd=snap.liquidity_usd if snap else None,
+                volume_5m_usd=snap.volume_5m if snap else None,
+                lifecycle_state=token.lifecycle_state or "discovered",
+                enrichment_status="enriched" if token.last_enriched_at else "pending",
+                top10_holder_share_pct=hold.top10_concentration_pct if hold else None,
+                mint_authority_revoked=(not sec.is_mintable) if sec and sec.is_mintable is not None else None,
+                freeze_authority_revoked=(not sec.is_freezable) if sec and sec.is_freezable is not None else None,
+                risk_level=risk_level,
+                opportunity_score=opportunity_from_scores(dec.dimension_scores) if dec else None,
+                latest_decision_outcome=dec.outcome if dec else None,
             )
-
-        if source:
-            stmt = stmt.where(Token.discovery_source == source)
-
-        if lifecycle:
-            stmt = stmt.where(Token.lifecycle_state == lifecycle)
-
-        # Ordering
-        if order == "desc":
-            stmt = stmt.order_by(desc(Token.discovered_at))
-        else:
-            stmt = stmt.order_by(Token.discovered_at)
-
-        stmt = stmt.limit(limit).offset(offset)
-        result = await db.execute(stmt)
-        rows = result.all()
-
-        for t, liq, sec, dec in rows:
-            risk_level = "low"
-            if sec and sec.is_honeypot:
-                risk_level = "critical"
-            elif sec and not sec.freeze_authority_revoked:
-                risk_level = "high"
-            elif sec and not sec.mint_authority_revoked:
-                risk_level = "medium"
-
-            items.append(
-                TokenSummaryItem(
-                    token_mint=t.mint_address,
-                    token_id=t.id,
-                    name=t.name,
-                    symbol=t.symbol,
-                    discovery_source=t.discovery_source or "unknown",
-                    discovered_at=t.discovered_at,
-                    first_seen_price_usd=liq.price_usd if liq else None,
-                    current_price_usd=liq.price_usd if liq else None,
-                    pool_liquidity_usd=liq.liquidity_usd if liq else None,
-                    volume_5m_usd=liq.volume_5m if liq else None,
-                    lifecycle_state=t.lifecycle_state or "new",
-                    enrichment_status="enriched" if liq else "pending",
-                    top10_holder_share_pct=sec.top10_holder_share_pct if sec else None,
-                    mint_authority_revoked=sec.mint_authority_revoked if sec else None,
-                    freeze_authority_revoked=sec.freeze_authority_revoked if sec else None,
-                    risk_level=risk_level,
-                    opportunity_score=dec.opportunity_score if dec else None,
-                    latest_decision_outcome=dec.outcome if dec else None,
-                )
-            )
-    except Exception:
-        # Fallback realistic sample data if DB tables are empty
-        pass
-
-    if not items:
-        # Provide rich sample tokens so the Discovery Centre is immediately rich and responsive
-        now = datetime.now(timezone.utc)
-        sample_mints = [
-            ("AlphaMeme11111111111111111111111111111111", "Alpha Meme", "ALPHA", "pumpfun", 78500.0, 0.0125, "active", "low", 82.5, "paper_trade_candidate"),
-            ("SonicSolana2222222222222222222222222222222", "Sonic Solana", "SONIC", "dexscreener", 125000.0, 0.0450, "graduated", "low", 88.0, "paper_trade_candidate"),
-            ("RiskyCat3333333333333333333333333333333333", "Risky Cat", "RCAT", "telegram", 4200.0, 0.0008, "new", "critical", 15.0, "rejected_hard_risk"),
-            ("NeonPuppy444444444444444444444444444444444", "Neon Puppy", "NEONP", "pumpfun", 34000.0, 0.0035, "active", "medium", 64.0, "monitor"),
-            ("CyberPepe555555555555555555555555555555555", "Cyber Pepe", "CPEPE", "telegram", 95000.0, 0.0210, "active", "low", 79.0, "watchlist"),
-        ]
-        for mint, name, sym, src, lq, pr, st, rk, sc, out in sample_mints:
-            if search and search.lower() not in name.lower() and search.lower() not in sym.lower() and search not in mint:
-                continue
-            if source and source != src:
-                continue
-            if lifecycle and lifecycle != st:
-                continue
-            if risk and risk != rk:
-                continue
-            items.append(
-                TokenSummaryItem(
-                    token_mint=mint,
-                    token_id=1,
-                    name=name,
-                    symbol=sym,
-                    discovery_source=src,
-                    discovered_at=now,
-                    first_seen_price_usd=pr,
-                    current_price_usd=pr,
-                    pool_liquidity_usd=lq,
-                    volume_5m_usd=lq * 0.25,
-                    lifecycle_state=st,
-                    enrichment_status="enriched",
-                    top10_holder_share_pct=24.5,
-                    mint_authority_revoked=(rk != "critical"),
-                    freeze_authority_revoked=(rk != "critical"),
-                    risk_level=rk,
-                    opportunity_score=sc,
-                    latest_decision_outcome=out,
-                )
-            )
-
+        )
     return items
