@@ -37,6 +37,22 @@ from app.trading.models import (
 logger = logging.getLogger("meco.trading.persistence")
 
 
+_INITIAL_LIQ_KEY = "_initial_pool_liquidity_usd"
+
+
+def _conditions_json(position: PaperPosition) -> dict:
+    """Exit conditions plus the entry-time pool depth (no dedicated column exists)."""
+    data = position.exit_conditions.model_dump(mode="json")
+    if position.initial_pool_liquidity_usd is not None:
+        data[_INITIAL_LIQ_KEY] = str(position.initial_pool_liquidity_usd)
+    return data
+
+
+def _initial_liquidity(conditions: dict | None) -> Decimal | None:
+    raw = (conditions or {}).get(_INITIAL_LIQ_KEY)
+    return Decimal(str(raw)) if raw is not None else None
+
+
 class PersistenceManager:
     """
     Handles database persistence and restart recovery for PaperTradingEngine.
@@ -65,7 +81,7 @@ class PersistenceManager:
                 unrealised_pnl_usd=float(position.unrealised_pnl_usd),
                 realised_pnl_usd=float(position.realised_pnl_usd),
                 total_fees_paid_usd=float(position.total_fees_paid_usd),
-                exit_conditions=position.exit_conditions.model_dump(mode="json"),
+                exit_conditions=_conditions_json(position),
                 peak_price=float(position.peak_price),
                 max_favourable_excursion_usd=float(position.max_favourable_excursion_usd),
                 max_adverse_excursion_usd=float(position.max_adverse_excursion_usd),
@@ -114,26 +130,32 @@ class PersistenceManager:
 
     @classmethod
     async def save_proposal(cls, session: AsyncSession, proposal: TradeProposal) -> None:
-        """Persist a TradeProposalRecord."""
-        record = PaperProposalRecord(
-            id=proposal.proposal_id,
-            mint_address=proposal.mint_address,
-            token_id=proposal.token_id,
-            strategy_id=proposal.strategy_id,
-            strategy_version=proposal.strategy_version,
-            decision_id=proposal.decision_id,
-            proposed_entry_price=float(proposal.proposed_entry_price),
-            proposed_position_size_usd=float(proposal.proposed_position_size_usd),
-            expected_slippage_pct=float(proposal.expected_slippage_pct),
-            max_acceptable_price_impact_pct=float(proposal.max_acceptable_price_impact_pct),
-            exit_conditions=proposal.exit_conditions.model_dump(mode="json"),
-            risk_assessment=proposal.risk_assessment,
-            status=proposal.status.value,
-            rejection_reason=proposal.rejection_reason,
-            proposal_timestamp=proposal.proposal_timestamp,
-            proposal_expiration=proposal.proposal_expiration,
-        )
-        session.add(record)
+        """Upsert a PaperProposalRecord (status changes after first save)."""
+        record = (
+            await session.execute(
+                select(PaperProposalRecord).where(PaperProposalRecord.id == proposal.proposal_id)
+            )
+        ).scalar_one_or_none()
+        if record is None:
+            record = PaperProposalRecord(
+                id=proposal.proposal_id,
+                mint_address=proposal.mint_address,
+                token_id=proposal.token_id,
+                strategy_id=proposal.strategy_id,
+                strategy_version=proposal.strategy_version,
+                decision_id=proposal.decision_id,
+                proposed_entry_price=float(proposal.proposed_entry_price),
+                proposed_position_size_usd=float(proposal.proposed_position_size_usd),
+                expected_slippage_pct=float(proposal.expected_slippage_pct),
+                max_acceptable_price_impact_pct=float(proposal.max_acceptable_price_impact_pct),
+                exit_conditions=proposal.exit_conditions.model_dump(mode="json"),
+                risk_assessment=proposal.risk_assessment,
+                proposal_timestamp=proposal.proposal_timestamp,
+                proposal_expiration=proposal.proposal_expiration,
+            )
+            session.add(record)
+        record.status = proposal.status.value
+        record.rejection_reason = proposal.rejection_reason
         await session.commit()
 
     @classmethod
@@ -239,6 +261,7 @@ class PersistenceManager:
                 total_fees_paid_usd=quantize_usd(Decimal(str(rec.total_fees_paid_usd))),
                 exit_history=exit_orders,
                 exit_conditions=ExitConditions(**(rec.exit_conditions or {})),
+                initial_pool_liquidity_usd=_initial_liquidity(rec.exit_conditions),
                 peak_price=Decimal(str(rec.peak_price)),
                 max_favourable_excursion_usd=quantize_usd(Decimal(str(rec.max_favourable_excursion_usd))),
                 max_adverse_excursion_usd=quantize_usd(Decimal(str(rec.max_adverse_excursion_usd))),
@@ -248,6 +271,50 @@ class PersistenceManager:
             )
             engine.position_manager.open_positions[pos.position_id] = pos
             restored_count += 1
+
+        # 3. Restore recent closed history (performance reports) and today's realised PnL
+        #    (the daily-loss circuit breaker must survive restarts).
+        closed_stmt = (
+            select(PaperPositionRecord)
+            .where(PaperPositionRecord.status == PositionStatus.CLOSED.value)
+            .order_by(PaperPositionRecord.closed_at.desc())
+            .limit(500)
+        )
+        closed_records = list((await session.execute(closed_stmt)).scalars().all())
+        engine.position_manager.positions_history.clear()
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        daily = Decimal("0.00")
+        for rec in reversed(closed_records):
+            engine.position_manager.positions_history.append(
+                PaperPosition(
+                    position_id=rec.id,
+                    proposal_id=rec.proposal_id,
+                    mint_address=rec.mint_address,
+                    token_id=rec.token_id,
+                    strategy_id=rec.strategy_id,
+                    status=PositionStatus.CLOSED,
+                    entry_time=rec.entry_time,
+                    entry_price=Decimal(str(rec.entry_price)),
+                    quantity=Decimal("0"),
+                    capital_committed=Decimal("0.00"),
+                    current_mark_price=Decimal(str(rec.current_mark_price)),
+                    unrealised_pnl_usd=Decimal("0.00"),
+                    realised_pnl_usd=quantize_usd(Decimal(str(rec.realised_pnl_usd))),
+                    total_fees_paid_usd=quantize_usd(Decimal(str(rec.total_fees_paid_usd))),
+                    exit_history=[],
+                    exit_conditions=ExitConditions(**(rec.exit_conditions or {})),
+                    peak_price=Decimal(str(rec.peak_price)),
+                    max_favourable_excursion_usd=quantize_usd(Decimal(str(rec.max_favourable_excursion_usd))),
+                    max_adverse_excursion_usd=quantize_usd(Decimal(str(rec.max_adverse_excursion_usd))),
+                    exit_reason=ExitReason(rec.exit_reason) if rec.exit_reason else None,
+                    closed_at=rec.closed_at,
+                    updated_at=rec.updated_at,
+                )
+            )
+            if rec.closed_at and rec.closed_at.strftime("%Y-%m-%d") == today:
+                daily += Decimal(str(rec.realised_pnl_usd)) - Decimal(str(rec.total_fees_paid_usd))
+        if daily != Decimal("0.00"):
+            engine.account.daily_realised_pnl[today] = quantize_usd(daily)
 
         logger.info(f"Restart recovery complete: restored {restored_count} active positions.")
         return restored_count
