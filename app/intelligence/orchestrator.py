@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -200,7 +201,10 @@ class TokenIntelligenceOrchestrator:
         *,
         max_concurrency: int = 5,
         poll_interval: float = 2.0,
+        is_paused: Callable[[], bool] | None = None,
     ) -> None:
+        self.is_paused = is_paused or (lambda: False)
+        self._inflight: set[asyncio.Task] = set()
         self.session_factory = session_factory
         self.queue = EnrichmentTaskQueue(session_factory)
         self.max_concurrency = max_concurrency
@@ -324,12 +328,18 @@ class TokenIntelligenceOrchestrator:
         logger.info("Enrichment orchestrator worker started (worker_id=%s)", self.worker_id)
         while self._running:
             try:
+                if self.is_paused():
+                    await asyncio.sleep(self.poll_interval)
+                    continue
                 task = None
                 async with self.session_factory() as session, session.begin():
                     task = await self.queue.acquire_next_task(session, self.worker_id)
 
                 if task is not None:
-                    asyncio.create_task(self.process_task(task))
+                    # Keep a reference: bare create_task() results can be garbage-collected mid-run.
+                    t = asyncio.create_task(self.process_task(task))
+                    self._inflight.add(t)
+                    t.add_done_callback(self._inflight.discard)
                 else:
                     await asyncio.sleep(self.poll_interval)
             except asyncio.CancelledError:
@@ -354,4 +364,6 @@ class TokenIntelligenceOrchestrator:
                 await self._worker_task
             except asyncio.CancelledError:
                 pass
+        if self._inflight:
+            await asyncio.wait(list(self._inflight), timeout=20.0)
         logger.info("Enrichment orchestrator stopped.")
