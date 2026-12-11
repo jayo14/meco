@@ -236,9 +236,9 @@ async def test_restart_recovers_open_position_and_liquidity_baseline(enriched_to
     orig = pipe.engine.position_manager.all_active_positions()[0]
     fresh, _ = make_pipeline(mint, [make_pair(mint)])
     await fresh.recover()
-    restored = fresh.engine.position_manager.all_active_positions()
-    assert [p.position_id for p in restored] == [orig.position_id]
-    assert restored[0].initial_pool_liquidity_usd == orig.initial_pool_liquidity_usd  # rug baseline survives
+    restored = {p.position_id: p for p in fresh.engine.position_manager.all_active_positions()}
+    assert orig.position_id in restored  # (other open rows may pre-exist in a shared DB)
+    assert restored[orig.position_id].initial_pool_liquidity_usd == orig.initial_pool_liquidity_usd  # rug baseline survives
     assert fresh.engine.reconcile_accounting()[0]
 
 
