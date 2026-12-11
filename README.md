@@ -13,6 +13,26 @@ Meco is built to answer one question: **"What actually happens to a token's pric
 - **Idempotent Persistence:** Database architecture uses constraint-based duplication protection so that scheduled observations can never crash or double-record data.
 - **Read-Only Analytics:** Includes built-in analytical scripts to isolate cohorts (Winners vs. Losers), calculate median latency, compute median drawdowns, and investigate initial market features (liquidity, volume, buy/sell ratios) without touching trading logic.
 
+## Current Status (read this first)
+
+- **Paper trading only.** The full loop works end to end: discovery → enrichment → specialist agents → deterministic decision engine → simulated entry (constant-product slippage + fees) → position monitoring/exits → ledger with a reconcile invariant → dashboard. No real funds are ever used.
+- **No proven edge.** The research in `research/reports/executive_summary.md` found negative expected value on the Telegram-signal channel. Live trading stays disabled; the point of this system is to forward-test strategies honestly. The dashboard shows small-sample warnings and never fabricates results.
+- **LLM agents** use a deterministic mock provider unless `MECO_LLM_PROVIDER` / `MECO_LLM_API_KEY` are set.
+- **Known limits:** pump.fun bonding-curve holder analysis is heuristic, honeypot detection is not implemented, and equity is marked to spot (no exit slippage until a position closes).
+
+## Quick start (single process: daemon + API + dashboard)
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env            # set DATABASE_URL, SOLANA_RPC_URL
+alembic upgrade head
+(cd frontend && npm ci && npm run build)
+python -m app.runner            # flags: --no-discovery --no-api --no-pipeline
+```
+
+Open http://127.0.0.1:8000 for the dashboard. Telegram credentials are optional; they are only needed for `python -m app.telegram.client`.
+
 ## Architecture & Tech Stack
 
 - **Python 3.11+**
@@ -36,7 +56,7 @@ Meco is built to answer one question: **"What actually happens to a token's pric
    ```
 
 2. **Configure your environment:**
-   Copy `.env.example` to `.env` and fill in your credentials (Telegram API ID/Hash, Solana RPC URL, etc.).
+   Copy `.env.example` to `.env` and set your Solana RPC URL (Telegram credentials are optional).
    ```bash
    cp .env.example .env
    ```
@@ -45,7 +65,7 @@ Meco is built to answer one question: **"What actually happens to a token's pric
    ```bash
    docker compose up -d --build
    ```
-   *Note: On first run, check the logs (`docker compose logs -f app`) as Telethon will prompt for your Telegram phone number and login code.*
+   The dashboard is served at http://localhost:8000. To also run the Telegram listener: `docker compose --profile telegram run --rm telegram` (interactive login on first run).
 
 ### Option 2: Local Development
 
@@ -125,27 +145,27 @@ Meco includes a reproducible, read-only quantitative research suite designed to 
   ```
 
 All generated reports are stored in `research/reports/`:
-- [`executive_summary.md`](file:///home/codegallantx/moi/meco/research/reports/executive_summary.md): High-level quantitative synthesis and strategic conclusions.
-- [`dataset_audit.md`](file:///home/codegallantx/moi/meco/research/reports/dataset_audit.md): Data health, checkpoint completeness, and latency profile.
-- [`anomaly_report.md`](file:///home/codegallantx/moi/meco/research/reports/anomaly_report.md): Excluded signals, extreme price moves, and liquidity shifts.
-- [`outcome_analysis.md`](file:///home/codegallantx/moi/meco/research/reports/outcome_analysis.md): MFE, MAE, checkpoint distributions, and post-peak drawdowns.
-- [`feature_analysis.md`](file:///home/codegallantx/moi/meco/research/reports/feature_analysis.md): Correlation and quintile analysis of zero-lookahead features.
-- [`hypotheses_and_strategy.md`](file:///home/codegallantx/moi/meco/research/reports/hypotheses_and_strategy.md): In-sample vs out-of-sample chronological backtests.
-- [`execution_model_audit.md`](file:///home/codegallantx/moi/meco/research/reports/execution_model_audit.md): Parameter classification and 4-tier friction sensitivity grid.
-- [`forward_testing_baseline.md`](file:///home/codegallantx/moi/meco/research/reports/forward_testing_baseline.md): Cohort partition boundary (Signals 1-387 frozen).
-- [`onchain_data_source_review.md`](file:///home/codegallantx/moi/meco/research/reports/onchain_data_source_review.md): Practical Solana RPC/data source assessment.
-- [`presignal_research_plan.md`](file:///home/codegallantx/moi/meco/research/reports/presignal_research_plan.md): Pre-signal empirical findings (15.8m pool age) and prospective design.
+- [`executive_summary.md`](research/reports/executive_summary.md): High-level quantitative synthesis and strategic conclusions.
+- [`dataset_audit.md`](research/reports/dataset_audit.md): Data health, checkpoint completeness, and latency profile.
+- [`anomaly_report.md`](research/reports/anomaly_report.md): Excluded signals, extreme price moves, and liquidity shifts.
+- [`outcome_analysis.md`](research/reports/outcome_analysis.md): MFE, MAE, checkpoint distributions, and post-peak drawdowns.
+- [`feature_analysis.md`](research/reports/feature_analysis.md): Correlation and quintile analysis of zero-lookahead features.
+- [`hypotheses_and_strategy.md`](research/reports/hypotheses_and_strategy.md): In-sample vs out-of-sample chronological backtests.
+- [`execution_model_audit.md`](research/reports/execution_model_audit.md): Parameter classification and 4-tier friction sensitivity grid.
+- [`forward_testing_baseline.md`](research/reports/forward_testing_baseline.md): Cohort partition boundary (Signals 1-387 frozen).
+- [`onchain_data_source_review.md`](research/reports/onchain_data_source_review.md): Practical Solana RPC/data source assessment.
+- [`presignal_research_plan.md`](research/reports/presignal_research_plan.md): Pre-signal empirical findings (15.8m pool age) and prospective design.
 
 ---
 
 ## Production VPS Operation & Reliability
 
-Meco is hardened for continuous 24/7 VPS operation on resource-constrained Linux servers. See complete operating runbooks in [`docs/OPERATIONS.md`](file:///home/codegallantx/moi/meco/docs/OPERATIONS.md).
+Meco is hardened for continuous 24/7 VPS operation on resource-constrained Linux servers. See complete operating runbooks in [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
 
 - **Systemd Service Units:**
-  - [`systemd/meco.service`](file:///home/codegallantx/moi/meco/systemd/meco.service): Unified daemon supervisor (discovery, enrichment, paper trading, and FastAPI control centre).
-  - [`systemd/meco-telegram.service`](file:///home/codegallantx/moi/meco/systemd/meco-telegram.service): Isolated Telegram MTProto listener service.
-  - [`systemd/meco-backup.timer`](file:///home/codegallantx/moi/meco/systemd/meco-backup.timer): Automated daily 03:00 UTC database backup with randomized jitter.
+  - [`systemd/meco.service`](systemd/meco.service): Unified daemon supervisor (discovery, enrichment, paper trading, and FastAPI control centre).
+  - [`systemd/meco-telegram.service`](systemd/meco-telegram.service): Isolated Telegram MTProto listener service.
+  - [`systemd/meco-backup.timer`](systemd/meco-backup.timer): Automated daily 03:00 UTC database backup with randomized jitter.
 - **Automated Health Check:**
   ```bash
   python -m scripts.healthcheck
@@ -168,7 +188,7 @@ Meco is hardened for continuous 24/7 VPS operation on resource-constrained Linux
 
 ## Live Trading Readiness & Wallet Architecture
 
-Meco strictly prohibits unverified live capital deployment. A formal quantitative readiness assessment and isolated wallet architecture specification is documented in [`docs/LIVE_TRADING_READINESS.md`](file:///home/codegallantx/moi/meco/docs/LIVE_TRADING_READINESS.md).
+Meco strictly prohibits unverified live capital deployment. A formal quantitative readiness assessment and isolated wallet architecture specification is documented in [`docs/LIVE_TRADING_READINESS.md`](docs/LIVE_TRADING_READINESS.md).
 
 - **Current Status:** `READY FOR EXTENDED PAPER TRADING` (Live real-money trading is strictly disabled).
 - **Wallet Architecture Policy:** Proposes an isolated `meco-signer` microservice with strict transaction validation, maximum transaction caps (0.5 SOL), exposure ceilings (2.0 SOL), daily loss circuit breakers, program whitelists (Raydium, Pump.fun, Jupiter), and zero private key exposure to Python/LLMs.
