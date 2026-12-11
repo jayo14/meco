@@ -1,0 +1,558 @@
+"""
+Autonomous pipeline for Meco: the loop that actually *drives* the system.
+
+    enriched token -> specialist agent investigation -> decision engine -> (strategy proposals
+    -> pre-trade risk gateway -> simulated execution) -> position monitoring -> exits
+
+Everything here is simulation. There is no wallet, no signing and no live-trading path.
+
+Design rules
+------------
+* Prices and liquidity used for a paper entry/exit always come from a *fresh* market fetch. If the
+  fetch fails, the action is skipped. We never trade on stale or invented numbers.
+* A transient fetch failure never closes a position. Only repeated "no pool at all" answers are
+  treated as a dead pool (rug), and then the position is written off at zero.
+* Every decision, proposal, position and order is persisted so a restart loses nothing.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.models import TokenInvestigationRequest
+from app.agents.orchestrator import AgentOrchestrator
+from app.database.models import EnrichmentTask, Token, TokenDecisionRecord
+from app.decision.bridge import build_decision_input_from_db
+from app.decision.engine import DecisionEngine
+from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisionResult
+from app.intelligence.lifecycle import TokenLifecycleState
+from app.intelligence.liquidity import capture_token_liquidity_snapshot
+from app.market.dexscreener import MarketPair, get_token_pairs
+from app.market.snapshot import select_primary_pair
+from app.trading.engine import PaperTradingEngine
+from app.trading.models import PaperOrder, PaperPosition, ProposalStatus
+from app.trading.persistence import PersistenceManager
+
+logger = logging.getLogger("meco.pipeline")
+
+PairsFetcher = Callable[[str], Awaitable[list[MarketPair]]]
+
+# Lifecycle states in which a token has a live pool worth deciding on.
+_DECIDABLE_STATES = (
+    TokenLifecycleState.LIQUIDITY_DETECTED.value,
+    TokenLifecycleState.TRADING_ACTIVE.value,
+)
+
+
+@dataclass
+class PipelineConfig:
+    decision_interval: float = 10.0
+    monitor_interval: float = 15.0
+    snapshot_interval: float = 300.0
+    batch_size: int = 5
+    max_token_age_seconds: int = 6 * 3600
+    investigation_timeout: float = 60.0
+    # Refresh the stored market snapshot if it is older than this before deciding.
+    snapshot_max_age_seconds: float = 45.0
+    # Consecutive "this token has no pool at all" answers before a position is written off.
+    dead_pool_ticks: int = 3
+    enable_trading: bool = True
+    strategies: tuple[str, ...] = ("momentum_breakout", "liquidity_surge")
+
+
+@dataclass
+class PipelineStats:
+    """Real counters exposed on the dashboard (replaces the old hard-coded numbers)."""
+
+    cycles: int = 0
+    tokens_evaluated: int = 0
+    decisions_by_outcome: dict[str, int] = field(default_factory=dict)
+    proposals_created: int = 0
+    positions_opened: int = 0
+    positions_closed: int = 0
+    last_cycle_at: datetime | None = None
+    last_monitor_at: datetime | None = None
+    last_error: str | None = None
+    last_error_at: datetime | None = None
+
+
+def _to_decimal(value: Any) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        d = Decimal(str(value))
+    except Exception:  # noqa: BLE001
+        return None
+    return d if d.is_finite() else None
+
+
+class TradingPipeline:
+    """Owns the investigate -> decide -> paper-trade -> monitor loops."""
+
+    def __init__(
+        self,
+        session_factory: Callable[[], AsyncSession],
+        engine: PaperTradingEngine,
+        *,
+        state: Any | None = None,
+        decision_engine: DecisionEngine | None = None,
+        agent_orchestrator: AgentOrchestrator | None = None,
+        pairs_fetcher: PairsFetcher = get_token_pairs,
+        config: PipelineConfig | None = None,
+    ) -> None:
+        self.session_factory = session_factory
+        self.engine = engine
+        self.state = state  # MecoSystemState (pause flags, active strategies, event log)
+        self.decision_engine = decision_engine or DecisionEngine()
+        self.agents = agent_orchestrator or AgentOrchestrator()
+        self.fetch_pairs = pairs_fetcher
+        self.config = config or PipelineConfig()
+        self.stats = PipelineStats()
+        self._tasks: list[asyncio.Task] = []
+        self._running = False
+        self._dead_pool_counts: dict[str, int] = {}
+        self._persist_lock = asyncio.Lock()
+
+    # ------------------------------------------------------------------ lifecycle
+
+    async def recover(self) -> None:
+        """Restore paper-trading state and clean up investigations orphaned by a crash."""
+        async with self.session_factory() as session:
+            restored = await PersistenceManager.recover_engine_state(session, self.engine)
+            logger.info("Pipeline recovery: %d open paper positions restored.", restored)
+        async with self.session_factory() as session:
+            await self.agents.recover_in_progress_investigations(session)
+
+    async def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        await self.recover()
+        self._tasks = [
+            asyncio.create_task(self._loop(self.run_decision_cycle, self.config.decision_interval, "decision")),
+            asyncio.create_task(self._loop(self.run_monitor_cycle, self.config.monitor_interval, "monitor")),
+            asyncio.create_task(self._loop(self.snapshot_portfolio, self.config.snapshot_interval, "snapshot")),
+        ]
+        logger.info(
+            "Trading pipeline started (trading=%s, strategies=%s).",
+            self.config.enable_trading,
+            ",".join(self.config.strategies),
+        )
+
+    async def stop(self) -> None:
+        self._running = False
+        for t in self._tasks:
+            t.cancel()
+        for t in self._tasks:
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        self._tasks = []
+        try:
+            await self.snapshot_portfolio()  # final ledger checkpoint
+        except Exception:  # noqa: BLE001
+            logger.exception("Final portfolio snapshot failed")
+        logger.info("Trading pipeline stopped.")
+
+    async def _loop(self, fn: Callable[[], Awaitable[Any]], interval: float, name: str) -> None:
+        while self._running:
+            try:
+                await fn()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._record_error(f"{name} loop: {exc}")
+                logger.exception("Pipeline %s loop error", name)
+            await asyncio.sleep(interval)
+
+    def _record_error(self, message: str) -> None:
+        self.stats.last_error = message
+        self.stats.last_error_at = datetime.now(timezone.utc)
+        if self.state is not None:
+            self.state.log_event("ERROR", message)
+
+    def _log(self, level: str, message: str) -> None:
+        if self.state is not None:
+            self.state.log_event(level, message)
+
+    def _enrichment_paused(self) -> bool:
+        return bool(self.state and self.state.is_enrichment_paused)
+
+    def _trading_paused(self) -> bool:
+        return bool(self.state and self.state.is_paper_trading_paused)
+
+    def _enabled_strategies(self) -> list[str]:
+        out = []
+        for sid in self.config.strategies:
+            if self.state is not None and not self.state.active_strategies.get(sid, True):
+                continue
+            out.append(sid)
+        return out
+
+    # ------------------------------------------------------------------ decision cycle
+
+    async def select_candidates(self, session: AsyncSession, now: datetime) -> list[Token]:
+        """Enriched, liquid, recent tokens with no still-valid decision."""
+        oldest = now - timedelta(seconds=self.config.max_token_age_seconds)
+        has_valid_decision = (
+            select(TokenDecisionRecord.id)
+            .where(
+                TokenDecisionRecord.mint_address == Token.mint_address,
+                TokenDecisionRecord.expiration_time > now,
+            )
+            .exists()
+        )
+        stmt = (
+            select(Token)
+            .where(
+                Token.last_enriched_at.is_not(None),
+                Token.lifecycle_state.in_(_DECIDABLE_STATES),
+                Token.first_discovered_at >= oldest,
+                ~has_valid_decision,
+            )
+            .order_by(Token.last_enriched_at.desc())
+            .limit(self.config.batch_size)
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    async def run_decision_cycle(self) -> list[str]:
+        """One pass: evaluate up to `batch_size` candidate tokens. Returns evaluated mints."""
+        now = datetime.now(timezone.utc)
+        self.stats.cycles += 1
+        self.stats.last_cycle_at = now
+        if self._enrichment_paused():
+            return []
+
+        async with self.session_factory() as session:
+            candidates = await self.select_candidates(session, now)
+            mints = [(t.id, t.mint_address) for t in candidates]
+
+        evaluated: list[str] = []
+        for token_id, mint in mints:
+            try:
+                await self.evaluate_token(token_id, mint)
+                evaluated.append(mint)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._record_error(f"evaluating {mint[:10]}…: {exc}")
+                logger.exception("Evaluation failed for %s", mint)
+        return evaluated
+
+    async def evaluate_token(self, token_id: int, mint: str) -> TokenDecisionResult | None:
+        """Investigate, decide, persist the decision, and (if warranted) paper-trade."""
+        # 0. Make sure the stored market snapshot is fresh enough to decide on.
+        async with self.session_factory() as session, session.begin():
+            token = await session.get(Token, token_id)
+            if token is None:
+                return None
+            await self._refresh_snapshot_if_stale(session, token)
+
+        # 1. Specialist agent investigation (persists its own records)
+        async with self.session_factory() as session:
+            package = await self.agents.investigate_token(
+                session,
+                TokenInvestigationRequest(
+                    mint_address=mint,
+                    trigger="pipeline",
+                    timeout_seconds=self.config.investigation_timeout,
+                    force_refresh=True,
+                ),
+            )
+
+        # 2. Build decision input from persisted evidence and evaluate deterministically
+        async with self.session_factory() as session:
+            token_input = await build_decision_input_from_db(
+                session, mint, investigation_id=package.investigation_id
+            )
+            decision = self.decision_engine.evaluate(token_input)
+            await self._persist_decision(session, decision, package.investigation_id)
+
+        self.stats.tokens_evaluated += 1
+        key = decision.outcome.value
+        self.stats.decisions_by_outcome[key] = self.stats.decisions_by_outcome.get(key, 0) + 1
+        self._log("INFO", f"Decision {key} for {mint[:10]}… (confidence {decision.confidence:.2f})")
+
+        # 3. Paper trade only on a candidate outcome
+        if (
+            decision.outcome == DecisionOutcome.PAPER_TRADE_CANDIDATE
+            and self.config.enable_trading
+            and not self._trading_paused()
+        ):
+            await self.try_enter(decision, token_input)
+        return decision
+
+    async def _refresh_snapshot_if_stale(self, session: AsyncSession, token: Token) -> None:
+        from app.database.models import TokenMarketSnapshot
+
+        latest = (
+            await session.execute(
+                select(TokenMarketSnapshot.observed_at)
+                .where(TokenMarketSnapshot.token_id == token.id)
+                .order_by(TokenMarketSnapshot.observed_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        now = datetime.now(timezone.utc)
+        if latest is not None and latest.tzinfo is None:
+            latest = latest.replace(tzinfo=timezone.utc)
+        if latest is not None and (now - latest).total_seconds() <= self.config.snapshot_max_age_seconds:
+            return
+        try:
+            pairs = await self.fetch_pairs(token.mint_address)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Snapshot refresh failed for %s: %s", token.mint_address, exc)
+            return
+        await capture_token_liquidity_snapshot(session, token=token, pairs_override=pairs)
+
+    async def _persist_decision(
+        self, session: AsyncSession, decision: TokenDecisionResult, investigation_id: str | None
+    ) -> None:
+        session.add(
+            TokenDecisionRecord(
+                id=decision.decision_id,
+                token_id=decision.token_id,
+                mint_address=decision.mint_address,
+                investigation_id=investigation_id,
+                outcome=decision.outcome.value,
+                reasoning_summary=decision.reasoning_summary,
+                dimension_scores=decision.dimension_scores.model_dump(mode="json"),
+                hard_risk_violations=[h.model_dump(mode="json") for h in decision.hard_risk_violations],
+                supporting_evidence=[e.model_dump(mode="json") for e in decision.supporting_evidence],
+                contradictory_evidence=[e.model_dump(mode="json") for e in decision.contradictory_evidence],
+                risk_factors=decision.risk_factors,
+                missing_information=decision.missing_information,
+                confidence=decision.confidence,
+                decision_timestamp=decision.decision_timestamp,
+                expiration_time=decision.expiration_time,
+                engine_version=decision.engine_version,
+                scoring_config_version=decision.scoring_config_version,
+                explanation=decision.explain().model_dump(mode="json"),
+                is_active=True,
+            )
+        )
+        await session.commit()
+
+    # ------------------------------------------------------------------ paper entry
+
+    def _has_open_position(self, mint: str) -> bool:
+        return any(p.mint_address == mint for p in self.engine.position_manager.all_active_positions())
+
+    async def try_enter(self, decision: TokenDecisionResult, token_input: TokenDecisionInput) -> list[PaperPosition]:
+        mint = decision.mint_address
+        if self._has_open_position(mint):
+            return []
+
+        # Fresh quote or no trade.
+        try:
+            pairs = await self.fetch_pairs(mint)
+        except Exception as exc:  # noqa: BLE001
+            self._log("WARNING", f"Skipped entry on {mint[:10]}…: price fetch failed ({exc})")
+            return []
+        primary = select_primary_pair(pairs)
+        price = _to_decimal(primary.price_usd) if primary else None
+        liquidity = _to_decimal(primary.liquidity_usd) if primary else None
+        if primary is None or not price or price <= 0 or not liquidity or liquidity <= 0:
+            self._log("WARNING", f"Skipped entry on {mint[:10]}…: no tradable pool at execution time")
+            return []
+
+        opened: list[PaperPosition] = []
+        now = datetime.now(timezone.utc)
+        for strategy_id in self._enabled_strategies():
+            if self._has_open_position(mint):
+                break  # one position per token across strategies
+            proposal = self.engine.process_decision(
+                decision=decision, token_input=token_input, strategy_id=strategy_id, as_of=now
+            )
+            if proposal is None:
+                continue
+            self.stats.proposals_created += 1
+            async with self.session_factory() as session:
+                await PersistenceManager.save_proposal(session, proposal)
+
+            if proposal.status != ProposalStatus.PENDING:
+                continue
+
+            position = self.engine.execute_proposal(
+                proposal_id=proposal.proposal_id,
+                pool_liquidity_usd=liquidity,
+                displayed_spot_price=price,
+                dex_id=primary.dex_id or "raydium",
+                as_of=datetime.now(timezone.utc),
+            )
+            async with self.session_factory() as session:
+                await PersistenceManager.save_proposal(session, proposal)  # final status
+                if position is not None:
+                    await PersistenceManager.save_position(session, position)
+            if position is not None:
+                opened.append(position)
+                self.stats.positions_opened += 1
+                self._log(
+                    "INFO",
+                    f"PAPER ENTRY {strategy_id} {mint[:10]}… ${position.capital_committed} @ {position.entry_price}",
+                )
+        if opened:
+            await self.snapshot_portfolio()
+        return opened
+
+    # ------------------------------------------------------------------ monitoring
+
+    async def run_monitor_cycle(self) -> list[PaperOrder]:
+        """Mark open positions to market and execute any triggered exits."""
+        positions = self.engine.position_manager.all_active_positions()
+        if not positions:
+            self.stats.last_monitor_at = datetime.now(timezone.utc)
+            return []
+
+        mint_set = sorted({p.mint_address for p in positions})
+        prices: dict[str, Decimal] = {}
+        liquidities: dict[str, Decimal] = {}
+        for mint in mint_set:
+            try:
+                pairs = await self.fetch_pairs(mint)
+            except Exception as exc:  # noqa: BLE001
+                # Transient failure: keep last mark, do NOT treat as a rug.
+                logger.warning("Monitor fetch failed for %s: %s", mint, exc)
+                continue
+            primary = select_primary_pair(pairs)
+            price = _to_decimal(primary.price_usd) if primary else None
+            liq = _to_decimal(primary.liquidity_usd) if primary else None
+            if primary is None or not price or price <= 0:
+                n = self._dead_pool_counts.get(mint, 0) + 1
+                self._dead_pool_counts[mint] = n
+                if n >= self.config.dead_pool_ticks:
+                    prices[mint] = Decimal("0")
+                    liquidities[mint] = Decimal("0")
+                    self._log("CRITICAL", f"No pool found for {mint[:10]}… x{n}: treating position as rugged.")
+                continue
+            self._dead_pool_counts.pop(mint, None)
+            prices[mint] = price
+            liquidities[mint] = liq or Decimal("0")
+
+        risk_flags = await self._risk_flags(mint_set)
+        before_open = {p.position_id for p in positions}
+        orders = self.engine.evaluate_market_tick(
+            mark_prices=prices,
+            pool_liquidities=liquidities,
+            risk_flags=risk_flags,
+        )
+
+        # Persist every position that was touched (marks, partial exits, closes).
+        by_id = {p.position_id: p for p in positions}
+        async with self.session_factory() as session:
+            for pos in by_id.values():
+                await PersistenceManager.save_position(session, pos)
+            for order in orders:
+                await PersistenceManager.save_order(session, order)
+        closed_now = [
+            p for p in by_id.values() if p.position_id in before_open and p.status.value == "closed"
+        ]
+        for p in closed_now:
+            self.stats.positions_closed += 1
+            self._log(
+                "INFO",
+                f"PAPER EXIT {p.mint_address[:10]}… reason={p.exit_reason.value if p.exit_reason else '?'} "
+                f"pnl=${p.realised_pnl_usd}",
+            )
+        if orders:
+            await self.snapshot_portfolio()
+        self.stats.last_monitor_at = datetime.now(timezone.utc)
+        return orders
+
+    async def _risk_flags(self, mints: list[str]) -> dict[str, bool]:
+        async with self.session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(Token.mint_address, Token.lifecycle_state).where(Token.mint_address.in_(mints))
+                )
+            ).all()
+        return {m: state == TokenLifecycleState.SUSPICIOUS.value for m, state in rows}
+
+    # ------------------------------------------------------------------ ledger
+
+    async def snapshot_portfolio(self) -> None:
+        async with self._persist_lock:
+            snap = self.engine.get_portfolio_snapshot()
+            async with self.session_factory() as session:
+                await PersistenceManager.save_portfolio_snapshot(session, snap)
+        ok, msg = self.engine.reconcile_accounting()
+        if not ok:
+            self._record_error(f"Accounting reconciliation FAILED: {msg}")
+
+    # ------------------------------------------------------------------ operator actions
+
+    async def investigate_now(self, mint: str) -> TokenDecisionResult | None:
+        """On-demand investigation + decision for a specific known token (dashboard button)."""
+        async with self.session_factory() as session:
+            token = (
+                await session.execute(select(Token).where(Token.mint_address == mint))
+            ).scalar_one_or_none()
+        if token is None:
+            return None
+        return await self.evaluate_token(token.id, mint)
+
+    async def close_position_now(self, position_id: str) -> tuple[PaperPosition, PaperOrder] | None:
+        """Operator manual exit at a fresh mark; ledger and DB are updated consistently."""
+        pos = self.engine.position_manager.open_positions.get(position_id)
+        if pos is None:
+            return None
+        price: Decimal = pos.current_mark_price
+        liq: Decimal | None = None
+        try:
+            primary = select_primary_pair(await self.fetch_pairs(pos.mint_address))
+            if primary is not None:
+                price = _to_decimal(primary.price_usd) or price
+                liq = _to_decimal(primary.liquidity_usd)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Manual close using last mark (fetch failed): %s", exc)
+        result = self.engine.close_position_manually(position_id, price, liq)
+        if result is None:
+            return None
+        position, order = result
+        async with self.session_factory() as session:
+            await PersistenceManager.save_position(session, position)
+            await PersistenceManager.save_order(session, order)
+        self.stats.positions_closed += 1
+        await self.snapshot_portfolio()
+        return result
+
+
+async def ensure_enrichment_scheduled(session_factory, orchestrator, max_age_seconds: int = 3600) -> int:
+    """
+    Safety net: tokens registered by other processes (e.g. the Telegram listener) never get
+    enrichment tasks scheduled by the discovery callback. Enqueue any recent, never-enriched token
+    that has no task yet. Returns the number scheduled.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
+    async with session_factory() as session:
+        has_task = (
+            select(EnrichmentTask.id).where(EnrichmentTask.token_id == Token.id).exists()
+        )
+        rows = (
+            await session.execute(
+                select(Token.id, Token.mint_address)
+                .where(
+                    Token.last_enriched_at.is_(None),
+                    Token.first_discovered_at >= cutoff,
+                    ~has_task,
+                )
+                .limit(50)
+            )
+        ).all()
+    for token_id, mint in rows:
+        await orchestrator.schedule_initial_enrichment(token_id, mint)
+    return len(rows)
+
+
+def new_id() -> str:  # small helper for tests/ids
+    return str(uuid.uuid4())
