@@ -1,6 +1,12 @@
 from functools import lru_cache
 
+from dotenv import load_dotenv
+
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The LLM client reads MECO_LLM_* straight from os.environ; make .env visible to it too.
+load_dotenv()
 
 
 class Settings(BaseSettings):
@@ -8,8 +14,9 @@ class Settings(BaseSettings):
     app_env: str = "development"
     log_level: str = "INFO"
 
-    telegram_api_id: int
-    telegram_api_hash: str
+    # Optional: only required by the Telegram listener (validated there).
+    telegram_api_id: int | None = None
+    telegram_api_hash: str | None = None
     telegram_session_name: str = "meco"
     telegram_channels: str = ""
 
@@ -47,6 +54,15 @@ class Settings(BaseSettings):
     db_pool_timeout: float = 30.0
     db_pool_pre_ping: bool = True
 
+    # Autonomous paper-trading pipeline (simulation only; there is no live trading path)
+    enable_pipeline: bool = True
+    enable_paper_trading: bool = True
+    paper_starting_capital_usd: float = 10000.0
+    pipeline_decision_interval: float = 10.0
+    pipeline_monitor_interval: float = 15.0
+    pipeline_batch_size: int = 5
+    pipeline_max_token_age_seconds: int = 6 * 3600
+
     # Security & API settings
     api_auth_token: str | None = None
     api_host: str = "0.0.0.0"
@@ -61,6 +77,13 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @field_validator("telegram_api_id", "telegram_api_hash", mode="before")
+    @classmethod
+    def _blank_to_none(cls, value):
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @property
     def resolved_solana_ws_url(self) -> str:
