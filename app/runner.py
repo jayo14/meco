@@ -153,6 +153,16 @@ async def run_supervisor(
             system_state.pipeline = pipeline
             await pipeline.start()
 
+        # The API always reports persisted ledger state, even when the pipeline itself is not running.
+        if not run_pipeline:
+            from app.trading.persistence import PersistenceManager
+
+            try:
+                async with SessionLocal() as session:
+                    await PersistenceManager.recover_engine_state(session, system_state.paper_engine)
+            except Exception as err:  # noqa: BLE001
+                logger.warning("Could not restore paper-trading state for the API: %s", err)
+
         # 4. Dashboard / control API (same process, so it shares the live engine state)
         if run_api:
             config = uvicorn.Config(
