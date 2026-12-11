@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -201,7 +201,9 @@ class TradingPipeline:
 
     # ------------------------------------------------------------------ decision cycle
 
-    async def select_candidates(self, session: AsyncSession, now: datetime) -> list[Token]:
+    async def select_candidates(
+        self, session: AsyncSession, now: datetime, only_mints: Collection[str] | None = None
+    ) -> list[Token]:
         """Enriched, liquid, recent tokens with no still-valid decision."""
         oldest = now - timedelta(seconds=self.config.max_token_age_seconds)
         has_valid_decision = (
@@ -223,10 +225,12 @@ class TradingPipeline:
             .order_by(Token.last_enriched_at.desc())
             .limit(self.config.batch_size)
         )
+        if only_mints is not None:
+            stmt = stmt.where(Token.mint_address.in_(list(only_mints)))
         return list((await session.execute(stmt)).scalars().all())
 
-    async def run_decision_cycle(self) -> list[str]:
-        """One pass: evaluate up to `batch_size` candidate tokens. Returns evaluated mints."""
+    async def run_decision_cycle(self, only_mints: Collection[str] | None = None) -> list[str]:
+        """One pass: evaluate up to `batch_size` candidate tokens (optionally restricted). Returns evaluated mints."""
         now = datetime.now(timezone.utc)
         self.stats.cycles += 1
         self.stats.last_cycle_at = now
@@ -234,7 +238,7 @@ class TradingPipeline:
             return []
 
         async with self.session_factory() as session:
-            candidates = await self.select_candidates(session, now)
+            candidates = await self.select_candidates(session, now, only_mints)
             mints = [(t.id, t.mint_address) for t in candidates]
 
         evaluated: list[str] = []

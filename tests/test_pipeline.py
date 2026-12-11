@@ -158,7 +158,7 @@ def make_pipeline(mint, pairs, engine=None, **cfg):
 async def test_decision_cycle_investigates_decides_and_persists(enriched_token):
     tid, mint = enriched_token
     pipe, _ = make_pipeline(mint, [make_pair(mint)])
-    evaluated = await pipe.run_decision_cycle()
+    evaluated = await pipe.run_decision_cycle([mint])
     assert mint in evaluated
     async with SessionLocal() as s:
         dec = (await s.execute(select(TokenDecisionRecord).where(TokenDecisionRecord.mint_address == mint))).scalars().all()
@@ -167,13 +167,13 @@ async def test_decision_cycle_investigates_decides_and_persists(enriched_token):
     assert dec[0].dimension_scores["opportunity_quality"]["score"] is not None
     assert dec[0].investigation_id == inv[0].id
     # a valid decision exists, so the token is not re-evaluated until it expires
-    assert mint not in await pipe.run_decision_cycle()
+    assert mint not in await pipe.run_decision_cycle([mint])
 
 
 async def _hot(enriched_token, **kw):
     tid, mint = enriched_token
     pipe, calls = make_pipeline(mint, [make_pair(mint, vol5=90000.0, buys=400, sells=40, ch5=45.0, liq=150000.0)], **kw)
-    await pipe.run_decision_cycle()
+    await pipe.run_decision_cycle([mint])
     async with SessionLocal() as s:
         dec = (await s.execute(select(TokenDecisionRecord).where(TokenDecisionRecord.mint_address == mint))).scalars().one()
     return pipe, mint, dec
@@ -253,7 +253,7 @@ async def test_pause_and_emergency_stop_block_entries(enriched_token):
 
     pipe, _ = make_pipeline(mint, [make_pair(mint, vol5=90000.0, buys=400, sells=40, ch5=45.0, liq=150000.0)])
     pipe.state = State()
-    await pipe.run_decision_cycle()
+    await pipe.run_decision_cycle([mint])
     assert pipe.engine.position_manager.all_active_positions() == []  # decided, but no entry while paused
 
 
@@ -267,7 +267,7 @@ async def test_no_entry_when_fresh_quote_unavailable(enriched_token):
         return hot if n["i"] == 1 else RuntimeError("rpc down")  # snapshot refresh ok, entry quote fails
 
     pipe, _ = make_pipeline(mint, pairs)
-    await pipe.run_decision_cycle()
+    await pipe.run_decision_cycle([mint])
     assert pipe.engine.position_manager.all_active_positions() == []
 
 
@@ -282,7 +282,7 @@ async def test_enrichment_pause_halts_decisions(enriched_token):
 
     pipe, _ = make_pipeline(mint, [make_pair(mint)])
     pipe.state = State()
-    assert await pipe.run_decision_cycle() == []
+    assert await pipe.run_decision_cycle([mint]) == []
 
 
 async def test_proposals_endpoint_defaults_to_pending_only(enriched_token):
