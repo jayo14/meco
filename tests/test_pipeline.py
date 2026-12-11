@@ -283,3 +283,17 @@ async def test_enrichment_pause_halts_decisions(enriched_token):
     pipe, _ = make_pipeline(mint, [make_pair(mint)])
     pipe.state = State()
     assert await pipe.run_decision_cycle() == []
+
+
+async def test_proposals_endpoint_defaults_to_pending_only(enriched_token):
+    import httpx
+
+    from app.api.app import app
+
+    pipe, mint, dec = await _hot(enriched_token)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+        pending = (await c.get("/api/trading/proposals", params={"limit": 200})).json()
+        everything = (await c.get("/api/trading/proposals", params={"status": "all", "limit": 200})).json()
+    assert all(p["status"] == "pending" for p in pending)
+    assert any(p["mint_address"] == mint and p["status"] == "executed" for p in everything)

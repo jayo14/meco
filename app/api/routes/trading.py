@@ -88,13 +88,16 @@ async def list_paper_positions(
 
 
 @router.get("/proposals")
-async def list_proposals(db: AsyncSession = Depends(get_db), limit: int = Query(50, ge=1, le=200)):
-    """Recent trade proposals with their final status and any risk-gateway rejection reason."""
-    rows = (
-        await db.execute(
-            select(PaperProposalRecord).order_by(desc(PaperProposalRecord.proposal_timestamp)).limit(limit)
-        )
-    ).scalars()
+async def list_proposals(
+    db: AsyncSession = Depends(get_db),
+    status: str = Query("pending", description="pending (default), executed, rejected, expired, failed or all"),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """Trade proposals by status (pending by default), with any risk-gateway rejection reason."""
+    stmt = select(PaperProposalRecord).order_by(desc(PaperProposalRecord.proposal_timestamp)).limit(limit)
+    if status != "all":
+        stmt = stmt.where(PaperProposalRecord.status == status)
+    rows = (await db.execute(stmt)).scalars()
     return [
         {
             "proposal_id": p.id,
