@@ -14,6 +14,7 @@ from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisi
 from app.trading.accounting import PortfolioAccount, quantize_usd
 from app.trading.execution import ExecutionSimulatorConfig, PaperExecutionSimulator
 from app.trading.models import (
+    ExitReason,
     OrderSide,
     OrderType,
     PaperOrder,
@@ -220,6 +221,9 @@ class PaperTradingEngine:
             as_of=eval_time,
         )
 
+        # Per-position fee ledger must include the entry fee (the account already carries it).
+        pos.total_fees_paid_usd = quantize_usd(exec_res.total_fee_usd)
+
         # Mark proposal executed
         proposal.status = ProposalStatus.EXECUTED
         self.active_proposals.pop(proposal_id, None)
@@ -250,6 +254,81 @@ class PaperTradingEngine:
             risk_flags=risk_flags,
             as_of=as_of,
         )
+
+    def close_position_manually(
+        self,
+        position_id: str,
+        mark_price: Decimal,
+        pool_liquidity_usd: Decimal | None = None,
+        as_of: datetime | None = None,
+    ) -> tuple[PaperPosition, PaperOrder] | None:
+        """
+        Operator-initiated full exit. Runs the sale through the execution simulator and
+        settles the portfolio ledger (the previous API path bypassed accounting and
+        stranded the position's capital).
+        """
+        pos = self.position_manager.open_positions.get(position_id)
+        if pos is None:
+            return None
+        now = as_of or datetime.now(timezone.utc)
+        liquidity = pool_liquidity_usd if pool_liquidity_usd and pool_liquidity_usd > 0 else (
+            pos.initial_pool_liquidity_usd or Decimal("1000.00")
+        )
+        self.position_manager.update_mark_price(position_id, mark_price, as_of=now)
+        size_usd = quantize_usd(pos.quantity * mark_price)
+        sim = self.execution_simulator.simulate_order(
+            side=OrderSide.SELL,
+            requested_size_usd=size_usd,
+            displayed_spot_price=mark_price,
+            pool_liquidity_usd=liquidity,
+            quote_timestamp=now,
+            execution_timestamp=now,
+        )
+        if sim.success and sim.fill_fraction >= Decimal("0.99"):
+            # Tokens sold * slipped execution price (sell-side friction is charged).
+            qty = pos.quantity
+            exit_price, fee = sim.executed_price, sim.total_fee_usd
+            proceeds = quantize_usd(qty * exit_price)
+        elif liquidity <= Decimal("0.00") or mark_price <= Decimal("0"):
+            qty, exit_price, fee, proceeds = pos.quantity, Decimal("0"), Decimal("0.00"), Decimal("0.00")
+        else:
+            # Pool too shallow for an orderly exit at this size: honour the operator override but
+            # pessimistically (full 10% haircut) rather than pretending spot is achievable.
+            qty, fee = pos.quantity, sim.total_fee_usd if sim.success else Decimal("0.05")
+            exit_price = mark_price * Decimal("0.90")
+            proceeds = quantize_usd(qty * exit_price)
+        cost_basis = pos.capital_committed
+        realised = quantize_usd(proceeds - cost_basis)
+        self.account.record_exit(
+            capital_returned=cost_basis, realised_pnl=realised, fee=fee, as_of=now
+        )
+        order = PaperOrder(
+            position_id=pos.position_id,
+            mint_address=pos.mint_address,
+            side=OrderSide.SELL,
+            order_type=OrderType.MARKET,
+            requested_size_usd=size_usd,
+            executed_size_usd=proceeds,
+            executed_price=exit_price,
+            executed_quantity=qty,
+            total_fees_usd=fee,
+            status="completed",
+            created_at=now,
+            executed_at=now,
+            details={"reason": "manual_exit"},
+        )
+        pos.exit_history.append(order)
+        pos.realised_pnl_usd = quantize_usd(pos.realised_pnl_usd + realised)
+        pos.total_fees_paid_usd = quantize_usd(pos.total_fees_paid_usd + fee)
+        pos.status = PositionStatus.CLOSED
+        pos.closed_at = now
+        pos.exit_reason = ExitReason.MANUAL_EXIT
+        pos.quantity = Decimal("0.00")
+        pos.capital_committed = Decimal("0.00")
+        pos.unrealised_pnl_usd = Decimal("0.00")
+        self.position_manager.open_positions.pop(position_id, None)
+        self.position_manager.positions_history.append(pos)
+        return pos, order
 
     def trigger_emergency_stop(self, reason: str = "Manual emergency stop") -> None:
         """Halt all new entries immediately."""
