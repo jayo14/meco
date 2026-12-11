@@ -38,6 +38,12 @@ logger = logging.getLogger("meco.telegram")
 
 settings = get_settings()
 
+if not settings.telegram_api_id or not settings.telegram_api_hash:
+    raise SystemExit(
+        "TELEGRAM_API_ID and TELEGRAM_API_HASH must be set (see .env.example) "
+        "to run the Telegram listener."
+    )
+
 client = TelegramClient(
     settings.telegram_session_name,
     settings.telegram_api_id,

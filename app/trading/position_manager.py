@@ -32,6 +32,10 @@ from app.trading.models import (
 logger = logging.getLogger("meco.trading.position_manager")
 
 
+def quantize_qty(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.00000001"))
+
+
 class ExitSignal(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -288,68 +292,98 @@ class PositionManager:
                 qty_to_exit = pos.quantity * exit_sig.fraction
                 size_usd_to_exit = quantize_usd(qty_to_exit * price)
 
-                # Simulate execution on exit order
+                # Never invent liquidity: fall back to the entry-time pool depth, never a fixed number.
+                liq_for_sim = current_liq if current_liq is not None else (
+                    pos.initial_pool_liquidity_usd or Decimal("0.00")
+                )
+
                 sim_res = execution_simulator.simulate_order(
                     side=OrderSide.SELL,
                     requested_size_usd=size_usd_to_exit,
                     displayed_spot_price=price,
-                    pool_liquidity_usd=current_liq or Decimal("50000.00"),
+                    pool_liquidity_usd=liq_for_sim,
                     quote_timestamp=eval_time,
                     execution_timestamp=eval_time,
                 )
 
+                pool_is_dead = liq_for_sim <= Decimal("0.00") or price <= Decimal("0")
                 if sim_res.success:
-                    # Calculate cost basis of the exited slice
-                    cost_basis_slice = quantize_usd(pos.capital_committed * (qty_to_exit / (pos.quantity or Decimal("1.0"))))
-                    realised_on_slice = quantize_usd(sim_res.executed_size_usd - cost_basis_slice)
-
-                    # Record exit in portfolio accounting
-                    account.record_exit(
-                        capital_returned=cost_basis_slice,
-                        realised_pnl=realised_on_slice,
-                        fee=sim_res.total_fee_usd,
-                        as_of=eval_time,
+                    # Sell side: tokens actually sold * slipped execution price. Charging only fees
+                    # (the old behaviour) ignored sell-side slippage and price impact entirely.
+                    qty_sold = quantize_qty(qty_to_exit * sim_res.fill_fraction)
+                    proceeds = quantize_usd(qty_sold * sim_res.executed_price)
+                    fee = sim_res.total_fee_usd
+                    exec_price = sim_res.executed_price
+                    exec_qty = qty_sold
+                elif pool_is_dead:
+                    # Pool drained / price gone: the position is a total loss (a rug).
+                    qty_sold = qty_to_exit
+                    proceeds = Decimal("0.00")
+                    fee = Decimal("0.00")
+                    exec_price = Decimal("0")
+                    exec_qty = qty_sold
+                else:
+                    logger.warning(
+                        "Exit for %s (%s) could not be simulated, will retry: %s",
+                        pos.mint_address, exit_sig.reason, sim_res.failure_reason,
                     )
+                    continue
 
-                    # Create and store paper order
-                    order = PaperOrder(
-                        position_id=pos.position_id,
-                        mint_address=pos.mint_address,
-                        side=OrderSide.SELL,
-                        order_type=OrderType.MARKET,
-                        requested_size_usd=size_usd_to_exit,
-                        executed_size_usd=sim_res.executed_size_usd,
-                        executed_price=sim_res.executed_price,
-                        executed_quantity=sim_res.executed_quantity,
-                        total_fees_usd=sim_res.total_fee_usd,
-                        status="completed",
-                        created_at=eval_time,
-                        executed_at=eval_time,
-                        details={"reason": exit_sig.reason, "explanation": exit_sig.details},
-                    )
-                    pos.exit_history.append(order)
-                    pos.realised_pnl_usd = quantize_usd(pos.realised_pnl_usd + realised_on_slice)
-                    pos.total_fees_paid_usd = quantize_usd(pos.total_fees_paid_usd + sim_res.total_fee_usd)
+                cost_basis_slice = quantize_usd(
+                    pos.capital_committed * (qty_sold / (pos.quantity or Decimal("1.0")))
+                )
+                realised_on_slice = quantize_usd(proceeds - cost_basis_slice)
 
-                    # Update remaining position quantity and capital committed
-                    pos.quantity = pos.quantity - qty_to_exit
-                    pos.capital_committed = quantize_usd(pos.capital_committed - cost_basis_slice)
+                account.record_exit(
+                    capital_returned=cost_basis_slice,
+                    realised_pnl=realised_on_slice,
+                    fee=fee,
+                    as_of=eval_time,
+                )
 
-                    executed_exit_orders.append(order)
+                order = PaperOrder(
+                    position_id=pos.position_id,
+                    mint_address=pos.mint_address,
+                    side=OrderSide.SELL,
+                    order_type=OrderType.MARKET,
+                    requested_size_usd=size_usd_to_exit,
+                    executed_size_usd=proceeds,
+                    executed_price=exec_price,
+                    executed_quantity=exec_qty,
+                    total_fees_usd=fee,
+                    status="completed",
+                    created_at=eval_time,
+                    executed_at=eval_time,
+                    details={
+                        "reason": exit_sig.reason.value,
+                        "explanation": exit_sig.details,
+                        "written_off": (not sim_res.success),
+                    },
+                )
+                pos.exit_history.append(order)
+                pos.realised_pnl_usd = quantize_usd(pos.realised_pnl_usd + realised_on_slice)
+                pos.total_fees_paid_usd = quantize_usd(pos.total_fees_paid_usd + fee)
 
-                    if pos.quantity <= Decimal("0.00000001") or exit_sig.fraction >= Decimal("1.0"):
-                        # Full close
-                        pos.status = PositionStatus.CLOSED
-                        pos.closed_at = eval_time
-                        pos.exit_reason = exit_sig.reason
-                        pos.quantity = Decimal("0.00")
-                        pos.unrealised_pnl_usd = Decimal("0.00")
-                        positions_to_close.append(pos_id)
-                    else:
-                        # Partial exit
-                        pos.status = PositionStatus.PARTIALLY_EXITED
-                        # Recalculate remaining unrealised PnL
-                        pos.unrealised_pnl_usd = quantize_usd((price - pos.entry_price) * pos.quantity)
+                pos.quantity = pos.quantity - qty_sold
+                pos.capital_committed = quantize_usd(pos.capital_committed - cost_basis_slice)
+                executed_exit_orders.append(order)
+
+                fully_exited = (
+                    pos.quantity <= Decimal("0.00000001")
+                    or (exit_sig.fraction >= Decimal("1.0") and sim_res.fill_fraction >= Decimal("0.99"))
+                    or not sim_res.success
+                )
+                if fully_exited:
+                    pos.status = PositionStatus.CLOSED
+                    pos.closed_at = eval_time
+                    pos.exit_reason = exit_sig.reason
+                    pos.quantity = Decimal("0.00")
+                    pos.capital_committed = Decimal("0.00")
+                    pos.unrealised_pnl_usd = Decimal("0.00")
+                    positions_to_close.append(pos_id)
+                else:
+                    pos.status = PositionStatus.PARTIALLY_EXITED
+                    pos.unrealised_pnl_usd = quantize_usd((price - pos.entry_price) * pos.quantity)
 
         # Move closed positions to history
         for pid in positions_to_close:

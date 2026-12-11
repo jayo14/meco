@@ -21,8 +21,9 @@ class DiscoveryEngine:
     and publishes discovery notifications to downstream subscribers.
     """
 
-    def __init__(self, session_factory=SessionLocal) -> None:
+    def __init__(self, session_factory=SessionLocal, is_paused: Callable[[], bool] | None = None) -> None:
         self.session_factory = session_factory
+        self.is_paused = is_paused or (lambda: False)
         self.adapters: dict[str, BaseDiscoveryAdapter] = {}
         self._subscribers: list[
             Callable[[Any, NormalizedDiscoveryEvent, bool], Awaitable[None]]
@@ -72,6 +73,9 @@ class DiscoveryEngine:
         start_time = time.perf_counter()
         source = event.source
         adapter = self.adapters.get(source)
+
+        if self.is_paused():
+            return  # operator pause: drop the event (adapters stay connected, nothing is persisted)
 
         try:
             # Step 1 & 2: Validate structure

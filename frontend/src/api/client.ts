@@ -205,6 +205,14 @@ export const apiClient = {
   },
   getPaperProposals: () => fetchJson<any[]>(`${BASE_URL}/trading/proposals`),
   getResearchPerformance: () => fetchJson<any>(`${BASE_URL}/research/performance`),
+  getControlState: () =>
+    fetchJson<{
+      is_discovery_paused: boolean;
+      is_enrichment_paused: boolean;
+      is_paper_trading_paused: boolean;
+      emergency_stop_active: boolean;
+      strategies: Record<string, boolean>;
+    }>(`${BASE_URL}/controls/state`),
   getSystemHealth: () => fetchJson<SystemHealth>(`${BASE_URL}/health`),
   triggerInvestigation: (mint: string) =>
     fetchJson<{ message: string; task_id?: string }>(`${BASE_URL}/agents/investigate`, {

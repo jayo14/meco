@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   app:
     build: .
@@ -9,14 +7,30 @@ services:
       - .env
     environment:
       - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/meco
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Optional: Telegram signal listener (needs TELEGRAM_API_ID/HASH; first run is
+  # interactive: docker compose run --rm telegram)
+  telegram:
+    build: .
+    container_name: meco_telegram
+    profiles: ["telegram"]
+    restart: unless-stopped
+    command: ["python", "-m", "app.telegram.client"]
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/meco
     depends_on:
       db:
         condition: service_healthy
     volumes:
-      - ./:/app
-      # Keep local venv separated from container environment
-      - /app/.venv
-      # Ignore the local telethon session inside the container, we might need a separate volume for it
       - telethon_session:/app/data
 
   db:
@@ -28,7 +42,7 @@ services:
       - POSTGRES_PASSWORD=postgres
       - POSTGRES_DB=meco
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

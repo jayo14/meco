@@ -2,8 +2,12 @@
 FastAPI Application Entrypoint for Meco Dashboard & Control Centre (Phase 8/9).
 Production-hardened with secure logging, CORS validation, and operator authentication.
 """
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes.agents import router as agents_router
 from app.api.routes.controls import router as controls_router
@@ -60,14 +64,26 @@ def create_app() -> FastAPI:
     app.include_router(controls_router, prefix="/api")
     app.include_router(stream_router, prefix="/api")
 
-    @app.get("/")
-    async def root():
-        return {
-            "name": "Meco Intelligence API",
-            "status": "operational",
-            "version": "1.0.0",
-            "docs_url": "/docs",
-        }
+    # Serve the built dashboard (frontend/dist) from the same origin when it exists.
+    dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if (dist / "index.html").exists():
+        if (dist / "assets").is_dir():
+            app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+        @app.get("/", include_in_schema=False)
+        async def dashboard():
+            return FileResponse(dist / "index.html")
+    else:
+
+        @app.get("/")
+        async def root():
+            return {
+                "name": "Meco Intelligence API",
+                "status": "operational",
+                "version": "1.0.0",
+                "docs_url": "/docs",
+                "dashboard": "not built (run `npm ci && npm run build` in frontend/)",
+            }
 
     return app
 

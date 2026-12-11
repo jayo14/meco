@@ -28,11 +28,22 @@ from app.database.models import (
     Token,
     TokenHolderSnapshot,
     TokenInvestigation,
+    TokenMarketSnapshot,
     TokenSecurityProfile,
 )
 from app.decision.models import TokenDecisionInput
 
 logger = logging.getLogger("meco.decision.bridge")
+
+
+def _max_single_holder_pct(top_holders: list | None) -> float:
+    """Largest single holder share (%), excluding addresses flagged as pools/curves."""
+    best = 0.0
+    for h in top_holders or []:
+        if not isinstance(h, dict) or h.get("is_known_pool"):
+            continue
+        best = max(best, float(h.get("pct_of_supply") or 0.0))
+    return best
 
 
 async def build_decision_input_from_db(
@@ -132,7 +143,7 @@ async def build_decision_input_from_db(
             "top_10_percentage": holder.top10_concentration_pct or 0.0,
             "unique_holders_count": holder.total_holders_count or 0,
             "deployer_holding_pct": holder.deployer_holding_pct or 0.0,
-            "max_single_holder_pct": (holder.top10_concentration_pct / 2.5) if holder.top10_concentration_pct else 0.0,
+            "max_single_holder_pct": _max_single_holder_pct(holder.top_holders),
         }
         input_timestamps["holder_distribution"] = holder.observed_at
 
@@ -152,6 +163,7 @@ async def build_decision_input_from_db(
         pool_dict = {
             "pair_address": pool.pair_address,
             "dex": pool.dex_id,
+            "price_usd": pool.price_usd,
             "liquidity_usd": pool.liquidity_usd,
             "volume_5m": pool.volume_5m,
             "volume_1h": pool.volume_1h,
@@ -163,6 +175,35 @@ async def build_decision_input_from_db(
             "pair_created_at": pool.pair_created_at,
         }
         input_timestamps["liquidity_pool"] = pool.observed_at
+
+    if pool_dict is None:
+        snap_stmt = (
+            select(TokenMarketSnapshot)
+            .where(
+                TokenMarketSnapshot.mint_address == mint_address,
+                TokenMarketSnapshot.observed_at <= eval_time,
+                TokenMarketSnapshot.liquidity_usd.is_not(None),
+            )
+            .order_by(TokenMarketSnapshot.observed_at.desc())
+            .limit(1)
+        )
+        snap = (await session.execute(snap_stmt)).scalars().first()
+        if snap:
+            pool_dict = {
+                "pair_address": snap.primary_pair_address,
+                "dex": snap.primary_dex_id,
+                "price_usd": snap.price_usd,
+                "liquidity_usd": snap.liquidity_usd,
+                "volume_5m": snap.volume_5m,
+                "volume_1h": snap.volume_1h,
+                "volume_24h": snap.volume_24h,
+                "buys_5m": snap.buys_5m,
+                "sells_5m": snap.sells_5m,
+                "price_change_5m": snap.price_change_5m,
+                "price_change_1h": snap.price_change_1h,
+                "pair_created_at": snap.earliest_pair_created_at,
+            }
+            input_timestamps["liquidity_pool"] = snap.observed_at
 
     # 6. Market Observations
     obs_stmt = (
@@ -226,8 +267,8 @@ async def build_decision_input_from_db(
             )
             .order_by(TokenInvestigation.created_at.desc())
         )
-    inv_res = await session.execute(inv_stmt)
-    inv = inv_res.scalar_one_or_none()
+    inv_res = await session.execute(inv_stmt.limit(1))
+    inv = inv_res.scalars().first()
 
     if inv:
         results_stmt = select(AgentInvestigationResult).where(

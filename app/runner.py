@@ -37,10 +37,17 @@ logger = logging.getLogger("meco.runner")
 async def run_supervisor(
     run_discovery: bool = True,
     run_api: bool = True,
+    run_pipeline: bool | None = None,
 ) -> None:
-    """Supervised runner for Meco production daemon."""
+    """Supervised runner for the Meco daemon: discovery -> enrichment -> agents -> decisions -> paper trading + API."""
+    from app.api.app import app as fastapi_app
+    from app.api.state import system_state
+    from app.pipeline.service import PipelineConfig, TradingPipeline, ensure_enrichment_scheduled
+
     settings = get_settings()
-    logger.info("Initializing Meco Production Platform Daemon (Phase 9 Hardened)...")
+    if run_pipeline is None:
+        run_pipeline = run_discovery and settings.enable_pipeline
+    logger.info("Initializing Meco daemon (discovery=%s, pipeline=%s, api=%s)...", run_discovery, run_pipeline, run_api)
 
     # 1. Recover any unrecorded observation checkpoints from prior restart
     try:
@@ -52,7 +59,9 @@ async def run_supervisor(
 
     discovery_engine: DiscoveryEngine | None = None
     orchestrator: TokenIntelligenceOrchestrator | None = None
+    pipeline: TradingPipeline | None = None
     server_task: asyncio.Task | None = None
+    sweep_task: asyncio.Task | None = None
     api_server: uvicorn.Server | None = None
 
     stop_event = asyncio.Event()
@@ -68,62 +77,111 @@ async def run_supervisor(
         except NotImplementedError:
             pass
 
-    # 2. Start Discovery & Enrichment if enabled
-    if run_discovery:
-        discovery_engine = DiscoveryEngine()
-        orchestrator = TokenIntelligenceOrchestrator(SessionLocal)
-
-        async def on_token_discovered(token: Any, event: NormalizedDiscoveryEvent, is_new: bool) -> None:
-            if is_new and orchestrator:
-                try:
-                    await orchestrator.schedule_initial_enrichment(token.id, token.mint_address)
-                except Exception as err:
-                    logger.warning("Failed scheduling initial enrichment for %s: %s", token.mint_address, err)
-
-        if settings.enable_pumpportal_discovery:
-            pumpportal_adapter = PumpPortalDiscoveryAdapter(
-                ws_url=settings.pumpportal_ws_url,
-                heartbeat_interval=settings.discovery_ws_heartbeat_interval,
-                reconnect_min_delay=settings.discovery_reconnect_min_delay,
-                reconnect_max_delay=settings.discovery_reconnect_max_delay,
-            )
-            discovery_engine.register_adapter(pumpportal_adapter)
-
-        if settings.enable_solana_rpc_discovery:
-            solana_rpc_adapter = SolanaRpcDiscoveryAdapter(
-                ws_url=settings.resolved_solana_ws_url,
-                rpc_http_url=settings.solana_rpc_url,
-                commitment="confirmed",
-                heartbeat_interval=settings.discovery_ws_heartbeat_interval,
-                reconnect_min_delay=settings.discovery_reconnect_min_delay,
-                reconnect_max_delay=settings.discovery_reconnect_max_delay,
-            )
-            discovery_engine.register_adapter(solana_rpc_adapter)
-
-        discovery_engine.subscribe_token_discovered(on_token_discovered)
-        await discovery_engine.start()
-        await orchestrator.start()
-        logger.info("Discovery and Enrichment engines operational.")
-
-    # 3. Start FastAPI Dashboard Server if enabled
-    if run_api:
-        config = uvicorn.Config(
-            "app.api.app:app",
-            host=settings.api_host,
-            port=settings.api_port,
-            log_level=settings.log_level.lower(),
-            access_log=True,
-        )
-        api_server = uvicorn.Server(config)
-        server_task = asyncio.create_task(api_server.serve())
-        logger.info("API & Control Centre server listening on http://%s:%d", settings.api_host, settings.api_port)
-
-    # 4. Main supervision loop
     try:
+        # 2. Discovery + enrichment
+        if run_discovery:
+            discovery_engine = DiscoveryEngine(is_paused=lambda: system_state.is_discovery_paused)
+            orchestrator = TokenIntelligenceOrchestrator(
+                SessionLocal, is_paused=lambda: system_state.is_enrichment_paused
+            )
+            system_state.discovery_engine = discovery_engine
+            system_state.enrichment_orchestrator = orchestrator
+
+            async def on_token_discovered(token: Any, event: NormalizedDiscoveryEvent, is_new: bool) -> None:
+                if is_new and orchestrator:
+                    try:
+                        await orchestrator.schedule_initial_enrichment(token.id, token.mint_address)
+                    except Exception as err:
+                        logger.warning("Failed scheduling initial enrichment for %s: %s", token.mint_address, err)
+
+            if settings.enable_pumpportal_discovery:
+                discovery_engine.register_adapter(
+                    PumpPortalDiscoveryAdapter(
+                        ws_url=settings.pumpportal_ws_url,
+                        heartbeat_interval=settings.discovery_ws_heartbeat_interval,
+                        reconnect_min_delay=settings.discovery_reconnect_min_delay,
+                        reconnect_max_delay=settings.discovery_reconnect_max_delay,
+                    )
+                )
+            if settings.enable_solana_rpc_discovery:
+                discovery_engine.register_adapter(
+                    SolanaRpcDiscoveryAdapter(
+                        ws_url=settings.resolved_solana_ws_url,
+                        rpc_http_url=settings.solana_rpc_url,
+                        commitment="confirmed",
+                        heartbeat_interval=settings.discovery_ws_heartbeat_interval,
+                        reconnect_min_delay=settings.discovery_reconnect_min_delay,
+                        reconnect_max_delay=settings.discovery_reconnect_max_delay,
+                    )
+                )
+
+            discovery_engine.subscribe_token_discovered(on_token_discovered)
+            await orchestrator.start()
+            await discovery_engine.start()
+            logger.info("Discovery and enrichment engines operational.")
+
+            async def sweep_unenriched() -> None:
+                # Tokens registered by other processes (e.g. the Telegram listener) get no callback here.
+                while True:
+                    try:
+                        n = await ensure_enrichment_scheduled(SessionLocal, orchestrator)
+                        if n:
+                            logger.info("Scheduled enrichment for %d externally-registered tokens.", n)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as err:  # noqa: BLE001
+                        logger.warning("Enrichment sweep failed: %s", err)
+                    await asyncio.sleep(60.0)
+
+            sweep_task = asyncio.create_task(sweep_unenriched())
+
+        # 3. Investigation -> decision -> paper trading pipeline
+        if run_pipeline:
+            pipeline = TradingPipeline(
+                SessionLocal,
+                system_state.paper_engine,
+                state=system_state,
+                decision_engine=system_state.decision_engine,
+                config=PipelineConfig(
+                    decision_interval=settings.pipeline_decision_interval,
+                    monitor_interval=settings.pipeline_monitor_interval,
+                    batch_size=settings.pipeline_batch_size,
+                    max_token_age_seconds=settings.pipeline_max_token_age_seconds,
+                    enable_trading=settings.enable_paper_trading,
+                ),
+            )
+            system_state.pipeline = pipeline
+            await pipeline.start()
+
+        # The API always reports persisted ledger state, even when the pipeline itself is not running.
+        if not run_pipeline:
+            from app.trading.persistence import PersistenceManager
+
+            try:
+                async with SessionLocal() as session:
+                    await PersistenceManager.recover_engine_state(session, system_state.paper_engine)
+            except Exception as err:  # noqa: BLE001
+                logger.warning("Could not restore paper-trading state for the API: %s", err)
+
+        # 4. Dashboard / control API (same process, so it shares the live engine state)
+        if run_api:
+            config = uvicorn.Config(
+                fastapi_app,
+                host=settings.api_host,
+                port=settings.api_port,
+                log_level=settings.log_level.lower(),
+                access_log=False,
+            )
+            api_server = uvicorn.Server(config)
+            api_server.install_signal_handlers = lambda: None  # our handler owns SIGINT/SIGTERM
+            server_task = asyncio.create_task(api_server.serve())
+            logger.info("API & Control Centre listening on http://%s:%d", settings.api_host, settings.api_port)
+
+        # 5. Supervision loop
         while not stop_event.is_set():
             await asyncio.sleep(1.0)
             if server_task and server_task.done():
-                logger.warning("API Server task completed unexpectedly. Triggering shutdown.")
+                logger.error("API server task exited unexpectedly (%s). Shutting down.", server_task.exception())
                 break
     except asyncio.CancelledError:
         pass
@@ -132,17 +190,20 @@ async def run_supervisor(
         if api_server:
             api_server.should_exit = True
             if server_task:
-                await server_task
+                try:
+                    await asyncio.wait_for(server_task, timeout=15.0)
+                except Exception:  # noqa: BLE001
+                    server_task.cancel()
             logger.info("API server stopped.")
-
+        if sweep_task:
+            sweep_task.cancel()
+        if pipeline:
+            await pipeline.stop()
         if discovery_engine:
             await discovery_engine.stop()
             logger.info("Discovery engine stopped.")
-
         if orchestrator:
             await orchestrator.stop()
-            logger.info("Intelligence orchestrator stopped.")
-
         logger.info("All Meco subsystems gracefully shut down.")
 
 
@@ -150,8 +211,9 @@ def main():
     """Command-line entrypoint for systemd or local execution."""
     run_discovery = "--no-discovery" not in sys.argv
     run_api = "--no-api" not in sys.argv
+    run_pipeline = False if "--no-pipeline" in sys.argv else None
     try:
-        asyncio.run(run_supervisor(run_discovery=run_discovery, run_api=run_api))
+        asyncio.run(run_supervisor(run_discovery=run_discovery, run_api=run_api, run_pipeline=run_pipeline))
     except KeyboardInterrupt:
         sys.exit(0)
 

@@ -22,11 +22,13 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
   }
 
   const p = performance || {};
+  const num = (v: number | null | undefined, digits = 2, suffix = "") =>
+    v === null || v === undefined || Number.isNaN(v) ? "—" : `${v.toFixed(digits)}${suffix}`;
   const curve: { timestamp: string; equity: number }[] = p.equity_curve || [];
 
   // Calculate SVG sparkline points
-  const minEq = curve.length > 0 ? Math.min(...curve.map((c) => c.equity)) * 0.999 : 9990;
-  const maxEq = curve.length > 0 ? Math.max(...curve.map((c) => c.equity)) * 1.001 : 10400;
+  const minEq = curve.length > 0 ? Math.min(...curve.map((c) => c.equity)) * 0.999 : 0;
+  const maxEq = curve.length > 0 ? Math.max(...curve.map((c) => c.equity)) * 1.001 : 1;
   const range = maxEq - minEq || 1;
 
   const points = curve
@@ -59,37 +61,52 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
         </button>
       </div>
 
+      {/* Honesty banners: baseline finding + sample size */}
+      {p.sample_warning && (
+        <div className="bg-warning/10 border border-warning/40 text-warning text-xs font-mono rounded-xl p-3">
+          {p.sample_warning}
+        </div>
+      )}
+      {p.baseline_research_finding && (
+        <div className="bg-surface border border-surface-border text-muted text-[11px] font-mono rounded-xl p-3">
+          <span className="text-slate-200 font-semibold">Baseline research: </span>
+          {p.baseline_research_finding}
+        </div>
+      )}
+
       {/* KPI Matrix */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 font-mono">
         <div className="bg-surface p-3.5 rounded-xl border border-surface-border">
           <div className="text-[10px] text-muted uppercase">Win Rate</div>
-          <div className="text-lg font-bold text-slate-100">{p.win_rate_pct?.toFixed(1)}%</div>
-          <div className="text-[10px] text-muted">Out-of-Sample</div>
+          <div className="text-lg font-bold text-slate-100">{num(p.win_rate_pct, 1, "%")}</div>
+          <div className="text-[10px] text-muted">Net of fees, forward paper</div>
         </div>
         <div className="bg-surface p-3.5 rounded-xl border border-surface-border">
           <div className="text-[10px] text-muted uppercase">Profit Factor</div>
-          <div className="text-lg font-bold text-success">{p.profit_factor?.toFixed(2)}</div>
-          <div className="text-[10px] text-muted">Min Threshold: 1.25</div>
+          <div className="text-lg font-bold text-slate-100">{num(p.profit_factor)}</div>
+          <div className="text-[10px] text-muted">Gross wins ÷ gross losses</div>
         </div>
         <div className="bg-surface p-3.5 rounded-xl border border-surface-border">
           <div className="text-[10px] text-muted uppercase">Expectancy</div>
-          <div className="text-lg font-bold text-slate-100">{formatUsd(p.expectancy_usd)}</div>
+          <div className="text-lg font-bold text-slate-100">{p.expectancy_usd == null ? "—" : formatUsd(p.expectancy_usd)}</div>
           <div className="text-[10px] text-muted">Per Simulated Trade</div>
         </div>
         <div className="bg-surface p-3.5 rounded-xl border border-surface-border">
           <div className="text-[10px] text-muted uppercase">Max Drawdown</div>
-          <div className="text-lg font-bold text-warning">{p.max_drawdown_pct?.toFixed(2)}%</div>
+          <div className="text-lg font-bold text-warning">{num(p.max_drawdown_pct, 2, "%")}</div>
           <div className="text-[10px] text-muted">Ceiling: 20.0%</div>
         </div>
         <div className="bg-surface p-3.5 rounded-xl border border-surface-border">
           <div className="text-[10px] text-muted uppercase">Sharpe Ratio</div>
-          <div className="text-lg font-bold text-primary">{p.sharpe_ratio?.toFixed(2) || "N/A"}</div>
-          <div className="text-[10px] text-muted">Sortino: {p.sortino_ratio?.toFixed(2) || "N/A"}</div>
+          <div className="text-lg font-bold text-primary">{num(p.sharpe_ratio)}</div>
+          <div className="text-[10px] text-muted">Needs 30+ trades</div>
         </div>
         <div className="bg-surface p-3.5 rounded-xl border border-surface-border">
           <div className="text-[10px] text-muted uppercase">Avg Holding</div>
-          <div className="text-lg font-bold text-slate-100">{p.average_holding_duration_seconds?.toFixed(0)}s</div>
-          <div className="text-[10px] text-muted">~{(p.average_holding_duration_seconds / 60).toFixed(1)} mins</div>
+          <div className="text-lg font-bold text-slate-100">{num(p.average_holding_duration_seconds, 0, "s")}</div>
+          <div className="text-[10px] text-muted">
+            {p.average_holding_duration_seconds == null ? "—" : `~${(p.average_holding_duration_seconds / 60).toFixed(1)} mins`}
+          </div>
         </div>
       </div>
 
@@ -101,7 +118,14 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
             <h4 className="text-xs font-bold text-slate-100 uppercase tracking-wider">
               Simulated Portfolio Equity Curve
             </h4>
-            <span className="text-xs text-success font-semibold">Net Profit: +${p.net_profit_usd}</span>
+            <span
+              className={cn(
+                "text-xs font-semibold",
+                (p.net_profit_usd ?? 0) >= 0 ? "text-success" : "text-danger"
+              )}
+            >
+              Net PnL: {formatUsd(p.net_profit_usd ?? 0)}
+            </span>
           </div>
 
           <div className="h-44 w-full flex flex-col justify-end">
@@ -116,9 +140,9 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
               />
             </svg>
             <div className="flex justify-between text-[10px] text-muted pt-2 border-t border-surface-border">
-              <span>{curve[0]?.timestamp.slice(11, 16) || "00:00"}</span>
-              <span>{curve[Math.floor(curve.length / 2)]?.timestamp.slice(11, 16) || "12:00"}</span>
-              <span>{curve[curve.length - 1]?.timestamp.slice(11, 16) || "23:59"}</span>
+              <span>{curve[0]?.timestamp.slice(11, 16) || ""}</span>
+              <span>{curve.length === 0 ? "No equity history yet" : ""}</span>
+              <span>{curve[curve.length - 1]?.timestamp.slice(11, 16) || ""}</span>
             </div>
           </div>
         </div>
@@ -181,12 +205,15 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-border">
+              {(p.attribution?.by_liquidity_band || []).length === 0 && (
+                <tr><td colSpan={5} className="py-3 text-muted">No closed trades yet.</td></tr>
+              )}
               {(p.attribution?.by_liquidity_band || []).map((row: any, i: number) => (
                 <tr key={i} className="hover:bg-surface-card/40">
                   <td className="py-2 font-semibold text-slate-200">{row.band}</td>
                   <td className="py-2 text-muted">{row.trades}</td>
-                  <td className="py-2">{row.win_rate.toFixed(1)}%</td>
-                  <td className="py-2 text-primary">{row.profit_factor.toFixed(2)}</td>
+                  <td className="py-2">{num(row.win_rate, 1, "%")}</td>
+                  <td className="py-2 text-primary">{num(row.profit_factor)}</td>
                   <td className={cn("py-2 text-right font-bold", row.net_pnl >= 0 ? "text-success" : "text-danger")}>
                     {formatUsd(row.net_pnl)}
                   </td>
@@ -212,12 +239,15 @@ export const ResearchView: React.FC<ResearchViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-border">
+              {(p.attribution?.by_token_age || []).length === 0 && (
+                <tr><td colSpan={5} className="py-3 text-muted">No closed trades yet.</td></tr>
+              )}
               {(p.attribution?.by_token_age || []).map((row: any, i: number) => (
                 <tr key={i} className="hover:bg-surface-card/40">
                   <td className="py-2 font-semibold text-slate-200">{row.band}</td>
                   <td className="py-2 text-muted">{row.trades}</td>
-                  <td className="py-2">{row.win_rate.toFixed(1)}%</td>
-                  <td className="py-2 text-primary">{row.profit_factor.toFixed(2)}</td>
+                  <td className="py-2">{num(row.win_rate, 1, "%")}</td>
+                  <td className="py-2 text-primary">{num(row.profit_factor)}</td>
                   <td className={cn("py-2 text-right font-bold", row.net_pnl >= 0 ? "text-success" : "text-danger")}>
                     {formatUsd(row.net_pnl)}
                   </td>

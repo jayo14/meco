@@ -60,3 +60,4 @@ numpy>=2.0.0
 scipy>=1.15.0
 scikit-learn>=1.6.0
 lightgbm>=4.5.0
+greenlet==3.5.6

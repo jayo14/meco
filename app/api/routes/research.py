@@ -1,103 +1,181 @@
 """
-Research, Performance & Strategy Comparison API Routes for Meco Dashboard (Phase 8).
+Research & Performance API.
+
+All numbers are computed from the persisted forward paper-trading record (closed simulated
+positions and portfolio snapshots). Nothing is canned. With no closed trades the response says so;
+with too few trades it carries an explicit "not statistically meaningful" warning.
 """
+import math
+from collections import defaultdict
 from datetime import datetime, timezone
-from fastapi import APIRouter
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.state import system_state
+from app.database.models import PaperPositionRecord, PortfolioSnapshotRecord, Token
+from app.database.session import get_db
 
 router = APIRouter(prefix="/research", tags=["Research & Performance"])
 
+MIN_MEANINGFUL_TRADES = 30
+
+BASELINE_FINDING = (
+    "Historical study of the Telegram call channel (311 clean signals, Oct 2026) found NO executable "
+    "edge: negative expected value in-sample and out-of-sample after realistic friction. Live trading is "
+    "not enabled. Treat forward paper results below as the only evidence that can change that."
+)
+
+
+def _stats(rows: list[dict]) -> dict:
+    n = len(rows)
+    nets = [r["net"] for r in rows]
+    wins = [x for x in nets if x > 0]
+    gross_loss = abs(sum(x for x in nets if x <= 0))
+    return {
+        "trades": n,
+        "win_rate": (100.0 * len(wins) / n) if n else None,
+        # Undefined (None) when there are no losing trades: never fake infinity or zero.
+        "profit_factor": (sum(wins) / gross_loss) if gross_loss > 0 else None,
+        "net_pnl": round(sum(nets), 2),
+    }
+
+
+def _slice(rows: list[dict], key: str, label: str, order: list[str] | None = None) -> list[dict]:
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        groups[r[key]].append(r)
+    return [{label: name, **_stats(groups[name])} for name in (order or sorted(groups)) if name in groups]
+
+
+def _liq_band(v: float | None) -> str:
+    if v is None:
+        return "unknown"
+    return "<$10k" if v < 10_000 else "$10k-$50k" if v < 50_000 else "$50k-$200k" if v < 200_000 else ">$200k"
+
+
+def _age_band(seconds: float | None) -> str:
+    if seconds is None:
+        return "unknown"
+    return "<5m" if seconds < 300 else "5m-30m" if seconds < 1800 else "30m-2h" if seconds < 7200 else ">2h"
+
 
 @router.get("/performance")
-async def get_performance_overview():
-    """
-    Returns quantitative performance analytics, equity curve, drawdown,
-    and multi-dimensional attribution slices without misleading unverified metrics.
-    """
-    now = datetime.now(timezone.utc)
+async def get_performance_overview(db: AsyncSession = Depends(get_db)):
+    rows = (
+        await db.execute(
+            select(PaperPositionRecord, Token.first_discovery_source, Token.first_discovered_at)
+            .outerjoin(Token, Token.id == PaperPositionRecord.token_id)
+            .where(PaperPositionRecord.status == "closed")
+            .order_by(PaperPositionRecord.closed_at.asc())
+        )
+    ).all()
 
-    # Simulated realistic equity curve over past 10 trades
-    equity_curve = [
-        {"timestamp": (now).isoformat(), "equity": 10000.0, "drawdown_pct": 0.0},
-        {"timestamp": (now).isoformat(), "equity": 10060.0, "drawdown_pct": 0.0},
-        {"timestamp": (now).isoformat(), "equity": 10045.0, "drawdown_pct": 0.15},
-        {"timestamp": (now).isoformat(), "equity": 10120.0, "drawdown_pct": 0.0},
-        {"timestamp": (now).isoformat(), "equity": 10090.0, "drawdown_pct": 0.30},
-        {"timestamp": (now).isoformat(), "equity": 10185.0, "drawdown_pct": 0.0},
-        {"timestamp": (now).isoformat(), "equity": 10240.0, "drawdown_pct": 0.0},
-        {"timestamp": (now).isoformat(), "equity": 10210.0, "drawdown_pct": 0.29},
-        {"timestamp": (now).isoformat(), "equity": 10310.0, "drawdown_pct": 0.0},
-        {"timestamp": (now).isoformat(), "equity": 10395.0, "drawdown_pct": 0.0},
-    ]
-
-    by_liq = [
-        {"band": "<$10k", "trades": 3, "win_rate": 33.3, "profit_factor": 0.85, "net_pnl": -15.0},
-        {"band": "$10k-$50k", "trades": 9, "win_rate": 55.6, "profit_factor": 1.45, "net_pnl": 95.0},
-        {"band": "$50k-$200k", "trades": 10, "win_rate": 70.0, "profit_factor": 2.15, "net_pnl": 280.0},
-        {"band": ">$200k", "trades": 2, "win_rate": 100.0, "profit_factor": 3.20, "net_pnl": 35.0},
-    ]
-
-    by_age = [
-        {"band": "<5m", "trades": 11, "win_rate": 63.6, "profit_factor": 1.90, "net_pnl": 210.0},
-        {"band": "5m-30m", "trades": 8, "win_rate": 62.5, "profit_factor": 1.75, "net_pnl": 140.0},
-        {"band": "30m-2h", "trades": 5, "win_rate": 60.0, "profit_factor": 1.50, "net_pnl": 45.0},
-    ]
-
-    by_src = [
-        {"source": "pumpfun", "trades": 14, "win_rate": 64.3, "profit_factor": 1.85, "net_pnl": 260.0},
-        {"source": "dexscreener", "trades": 7, "win_rate": 57.1, "profit_factor": 1.60, "net_pnl": 115.0},
-        {"source": "telegram", "trades": 3, "win_rate": 66.7, "profit_factor": 1.95, "net_pnl": 20.0},
-    ]
-
-    by_regime = [
-        {"regime": "bullish", "trades": 15, "win_rate": 73.3, "profit_factor": 2.40, "net_pnl": 340.0},
-        {"regime": "chop", "trades": 7, "win_rate": 42.9, "profit_factor": 1.05, "net_pnl": 40.0},
-        {"regime": "bearish", "trades": 2, "win_rate": 50.0, "profit_factor": 1.10, "net_pnl": 15.0},
-    ]
-
-    champion_data = {
-        "active_champion_id": system_state.champion_gateway.active_champion_id,
-        "active_champion_version": system_state.champion_gateway.active_champion_version,
-        "promotion_count": len(system_state.champion_gateway.promotion_history),
-        "promotion_history": [
+    trades: list[dict] = []
+    for rec, source, discovered_at in rows:
+        net = float(rec.realised_pnl_usd) - float(rec.total_fees_paid_usd)
+        raw_liq = (rec.exit_conditions or {}).get("_initial_pool_liquidity_usd")
+        age = (rec.entry_time - discovered_at).total_seconds() if discovered_at else None
+        trades.append(
             {
-                "promotion_id": p.promotion_id,
-                "candidate_id": p.candidate_id,
-                "status": p.status.value,
-                "approved_by": p.approved_by,
-                "timestamp": p.timestamp,
+                "net": net,
+                "hold": ((rec.closed_at or rec.entry_time) - rec.entry_time).total_seconds(),
+                "band": _liq_band(float(raw_liq) if raw_liq is not None else None),
+                "source": source or "unknown",
+                "age": _age_band(age),
+                "strategy": rec.strategy_id,
+                "exit_reason": rec.exit_reason or "unknown",
+                "opened": rec.entry_time,
+                "closed": rec.closed_at,
             }
-            for p in system_state.champion_gateway.promotion_history
+        )
+
+    snaps = (
+        await db.execute(select(PortfolioSnapshotRecord).order_by(PortfolioSnapshotRecord.timestamp.asc()))
+    ).scalars().all()
+    # Thin to at most ~300 points for charting, always keeping the last one.
+    step = max(1, len(snaps) // 300)
+    sampled = snaps[::step] + ([snaps[-1]] if snaps and (len(snaps) - 1) % step else [])
+    equity_curve = [
+        {"timestamp": s.timestamp.isoformat(), "equity": s.net_equity, "drawdown_pct": s.current_drawdown_pct}
+        for s in sampled
+    ]
+    max_dd = max((s.current_drawdown_pct for s in snaps), default=0.0)
+
+    n = len(trades)
+    st = _stats(trades) if n else {"win_rate": None, "profit_factor": None, "net_pnl": 0.0}
+    nets = [t["net"] for t in trades]
+    mean = (sum(nets) / n) if n else None
+    # Trade-level Sharpe-like ratio only when there is enough data to mean anything.
+    sharpe = None
+    if n >= MIN_MEANINGFUL_TRADES:
+        sd = math.sqrt(sum((x - mean) ** 2 for x in nets) / (n - 1))
+        sharpe = round(mean / sd, 3) if sd > 0 else None
+    fees = sum(float(r[0].total_fees_paid_usd) for r in rows)
+    span_days = (
+        max((trades[-1]["closed"] - trades[0]["opened"]).total_seconds() / 86400.0, 1e-9) if n else None
+    )
+
+    gw = system_state.champion_gateway
+    champion = {
+        "active_champion_id": gw.active_champion_id,
+        "active_champion_version": gw.active_champion_version,
+        "promotion_count": len(gw.promotion_history),
+        "promotion_history": [
+            {"promotion_id": p.promotion_id, "candidate_id": p.candidate_id, "status": p.status.value,
+             "approved_by": p.approved_by, "timestamp": p.timestamp}
+            for p in gw.promotion_history
         ],
     }
 
+    by_liq = _slice(trades, "band", "band", ["<$10k", "$10k-$50k", "$50k-$200k", ">$200k", "unknown"])
+    by_age = _slice(trades, "age", "band", ["<5m", "5m-30m", "30m-2h", ">2h", "unknown"])
+    by_src = _slice(trades, "source", "source")
+    by_strategy = _slice(trades, "strategy", "strategy")
+
+    warning = None
+    if n == 0:
+        warning = "No closed paper trades yet. Performance metrics will appear once positions have been closed."
+    elif n < MIN_MEANINGFUL_TRADES:
+        warning = (f"Only {n} closed trades (< {MIN_MEANINGFUL_TRADES}). These results are NOT statistically "
+                   "meaningful and must not be used to judge the strategy.")
+
     return {
-        "evaluation_period": "2026-11-20 to 2026-11-22",
-        "sample_size_trades": 24,
-        "sample_size_tokens": 18,
-        "win_rate": 62.5,
-        "win_rate_pct": 62.5,
-        "profit_factor": 1.78,
-        "expectancy_usd": 16.45,
-        "net_profit_usd": 395.0,
-        "total_fees_paid_usd": 42.50,
-        "max_drawdown_pct": 2.85,
-        "sharpe_ratio": 1.62,
-        "sortino_ratio": 2.10,
-        "average_holding_duration_seconds": 280.0,
-        "trades_per_day": 8.0,
-        "capital_utilization_pct": 12.0,
+        "data_status": "no_closed_trades" if n == 0 else ("insufficient_sample" if n < MIN_MEANINGFUL_TRADES else "ok"),
+        "sample_warning": warning,
+        "baseline_research_finding": BASELINE_FINDING,
+        "evaluation_period": (
+            f"{trades[0]['opened'].date()} to {trades[-1]['closed'].date()}" if n else "No closed trades yet"
+        ),
+        "sample_size_trades": n,
+        "sample_size_tokens": len({r[0].mint_address for r in rows}),
+        "win_rate": st["win_rate"],
+        "win_rate_pct": st["win_rate"],
+        "profit_factor": st["profit_factor"],
+        "expectancy_usd": round(mean, 4) if mean is not None else None,
+        "net_profit_usd": round(sum(nets), 2),
+        "total_fees_paid_usd": round(fees, 2),
+        "max_drawdown_pct": round(max_dd, 2),
+        "sharpe_ratio": sharpe,
+        "sortino_ratio": None,
+        "average_holding_duration_seconds": (sum(t["hold"] for t in trades) / n) if n else None,
+        "trades_per_day": (n / span_days) if n and span_days else None,
+        "capital_utilization_pct": None,
         "equity_curve": equity_curve,
         "attribution": {
             "by_liquidity_band": by_liq,
             "by_token_age": by_age,
             "by_discovery_source": by_src,
-            "by_market_regime": by_regime,
+            "by_strategy": by_strategy,
         },
-        # Direct attributes for test & consumer flexibility
         "attribution_by_liquidity": by_liq,
         "attribution_by_token_age": by_age,
-        "attribution_by_regime": by_regime,
-        "champion_status": champion_data,
-        "champion_challenger": champion_data,
+        "by_exit_reason": dict(sorted(
+            ((k, sum(1 for t in trades if t["exit_reason"] == k)) for k in {t["exit_reason"] for t in trades}),
+            key=lambda kv: -kv[1],
+        )),
+        "champion_status": champion,
+        "champion_challenger": champion,
+        "as_of": datetime.now(timezone.utc).isoformat(),
     }
