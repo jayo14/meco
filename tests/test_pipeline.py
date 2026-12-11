@@ -101,6 +101,7 @@ def test_stop_loss_exit_realises_loss_after_friction():
 @pytest_asyncio.fixture
 async def enriched_token():
     now = datetime.now(timezone.utc)
+    started = now
     mint = f"PIPE{uuid.uuid4().hex}"[:44]
     async with SessionLocal() as s:
         t = Token(mint_address=mint, name="Pipe", symbol="PIPE", decimals=6, total_supply=10**9,
@@ -125,6 +126,8 @@ async def enriched_token():
         tid = t.id
     yield tid, mint
     async with SessionLocal() as s:
+        # snapshots written by this test would otherwise outlive the positions deleted below
+        await s.execute(delete(PortfolioSnapshotRecord).where(PortfolioSnapshotRecord.timestamp >= started))
         await s.execute(delete(PaperProposalRecord).where(PaperProposalRecord.mint_address == mint))
         await s.execute(delete(PaperPositionRecord).where(PaperPositionRecord.mint_address == mint))
         await s.execute(delete(TokenDecisionRecord).where(TokenDecisionRecord.mint_address == mint))
