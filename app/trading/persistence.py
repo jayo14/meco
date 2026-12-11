@@ -285,34 +285,38 @@ class PersistenceManager:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         daily = Decimal("0.00")
         for rec in reversed(closed_records):
-            engine.position_manager.positions_history.append(
-                PaperPosition(
-                    position_id=rec.id,
-                    proposal_id=rec.proposal_id,
-                    mint_address=rec.mint_address,
-                    token_id=rec.token_id,
-                    strategy_id=rec.strategy_id,
-                    status=PositionStatus.CLOSED,
-                    entry_time=rec.entry_time,
-                    entry_price=Decimal(str(rec.entry_price)),
-                    quantity=Decimal("0"),
-                    capital_committed=Decimal("0.00"),
-                    current_mark_price=Decimal(str(rec.current_mark_price)),
-                    unrealised_pnl_usd=Decimal("0.00"),
-                    realised_pnl_usd=quantize_usd(Decimal(str(rec.realised_pnl_usd))),
-                    total_fees_paid_usd=quantize_usd(Decimal(str(rec.total_fees_paid_usd))),
-                    exit_history=[],
-                    exit_conditions=ExitConditions(**(rec.exit_conditions or {})),
-                    peak_price=Decimal(str(rec.peak_price)),
-                    max_favourable_excursion_usd=quantize_usd(Decimal(str(rec.max_favourable_excursion_usd))),
-                    max_adverse_excursion_usd=quantize_usd(Decimal(str(rec.max_adverse_excursion_usd))),
-                    exit_reason=ExitReason(rec.exit_reason) if rec.exit_reason else None,
-                    closed_at=rec.closed_at,
-                    updated_at=rec.updated_at,
+            try:
+                engine.position_manager.positions_history.append(
+                    PaperPosition(
+                        position_id=rec.id,
+                        proposal_id=rec.proposal_id,
+                        mint_address=rec.mint_address,
+                        token_id=rec.token_id,
+                        strategy_id=rec.strategy_id,
+                        status=PositionStatus.CLOSED,
+                        entry_time=rec.entry_time,
+                        entry_price=Decimal(str(rec.entry_price)),
+                        quantity=Decimal("0"),
+                        capital_committed=Decimal("0.00"),
+                        current_mark_price=Decimal(str(rec.current_mark_price)),
+                        unrealised_pnl_usd=Decimal("0.00"),
+                        realised_pnl_usd=quantize_usd(Decimal(str(rec.realised_pnl_usd))),
+                        total_fees_paid_usd=quantize_usd(Decimal(str(rec.total_fees_paid_usd))),
+                        exit_history=[],
+                        exit_conditions=ExitConditions(**(rec.exit_conditions or {})),
+                        peak_price=Decimal(str(rec.peak_price)),
+                        max_favourable_excursion_usd=quantize_usd(Decimal(str(rec.max_favourable_excursion_usd))),
+                        max_adverse_excursion_usd=quantize_usd(Decimal(str(rec.max_adverse_excursion_usd))),
+                        exit_reason=ExitReason(rec.exit_reason) if rec.exit_reason else None,
+                        closed_at=rec.closed_at,
+                        updated_at=rec.updated_at,
+                    )
                 )
-            )
-            if rec.closed_at and rec.closed_at.strftime("%Y-%m-%d") == today:
-                daily += Decimal(str(rec.realised_pnl_usd)) - Decimal(str(rec.total_fees_paid_usd))
+                if rec.closed_at and rec.closed_at.strftime("%Y-%m-%d") == today:
+                    daily += Decimal(str(rec.realised_pnl_usd)) - Decimal(str(rec.total_fees_paid_usd))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Skipping unreadable closed position %s during recovery: %s", rec.id, exc)
+
         if daily != Decimal("0.00"):
             engine.account.daily_realised_pnl[today] = quantize_usd(daily)
 
