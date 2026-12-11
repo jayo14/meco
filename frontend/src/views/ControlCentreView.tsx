@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { SystemHealth } from "../api/client";
+import React, { useCallback, useEffect, useState } from "react";
+import { SystemHealth, apiClient } from "../api/client";
 import { ConfirmationModal } from "../components/ConfirmationModal";
 import { cn } from "../lib/utils";
 
@@ -31,13 +31,27 @@ export const ControlCentreView: React.FC<ControlCentreViewProps> = ({
     variant: "danger",
   });
 
+  // Control state is owned by the server; the UI only mirrors it.
   const [discoveryPaused, setDiscoveryPaused] = useState(false);
   const [enrichmentPaused, setEnrichmentPaused] = useState(false);
-  const [strategies, setStrategies] = useState<Record<string, boolean>>({
-    momentum_breakout: true,
-    volume_spike_scalp: true,
-    ml_momentum_v1: true,
-  });
+  const [tradingPaused, setTradingPaused] = useState(false);
+  const [strategies, setStrategies] = useState<Record<string, boolean>>({});
+
+  const loadControlState = useCallback(async () => {
+    try {
+      const s = await apiClient.getControlState();
+      setDiscoveryPaused(s.is_discovery_paused);
+      setEnrichmentPaused(s.is_enrichment_paused);
+      setTradingPaused(s.is_paper_trading_paused);
+      setStrategies(s.strategies);
+    } catch (err) {
+      console.error("Failed to load control state", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadControlState();
+  }, [loadControlState]);
 
   const emergencyActive = health?.emergency_stop_engaged || false;
 
@@ -72,6 +86,7 @@ export const ControlCentreView: React.FC<ControlCentreViewProps> = ({
         operator_notes: "Operator confirmed via Control Centre UI",
       });
       setModalConfig((prev) => ({ ...prev, isOpen: false }));
+      await loadControlState();
       onRefresh();
     } catch (err: any) {
       alert(`Command failed: ${err.message}`);
@@ -81,14 +96,21 @@ export const ControlCentreView: React.FC<ControlCentreViewProps> = ({
   const handleToggleDiscovery = async () => {
     const action = discoveryPaused ? "resume_discovery" : "pause_discovery";
     await onExecuteControl({ action, confirmation: false });
-    setDiscoveryPaused(!discoveryPaused);
+    await loadControlState();
     onRefresh();
   };
 
   const handleToggleEnrichment = async () => {
     const action = enrichmentPaused ? "resume_enrichment" : "pause_enrichment";
     await onExecuteControl({ action, confirmation: false });
-    setEnrichmentPaused(!enrichmentPaused);
+    await loadControlState();
+    onRefresh();
+  };
+
+  const handleToggleTrading = async () => {
+    const action = tradingPaused ? "resume_trading" : "pause_trading";
+    await onExecuteControl({ action, confirmation: false });
+    await loadControlState();
     onRefresh();
   };
 
@@ -99,7 +121,7 @@ export const ControlCentreView: React.FC<ControlCentreViewProps> = ({
       target_id: stratId,
       parameters: { enabled: nextState },
     });
-    setStrategies((prev) => ({ ...prev, [stratId]: nextState }));
+    await loadControlState();
   };
 
   return (
@@ -162,7 +184,7 @@ export const ControlCentreView: React.FC<ControlCentreViewProps> = ({
           <div className="flex items-center justify-between p-3 bg-surface-card rounded-lg border border-surface-border">
             <div>
               <div className="font-semibold text-slate-200">Discovery Engine Ingestion</div>
-              <div className="text-[10px] text-muted">Pump.fun WS, DexScreener Poller & Telegram</div>
+              <div className="text-[10px] text-muted">PumpPortal WebSocket & Solana RPC discovery</div>
             </div>
             <button
               onClick={handleToggleDiscovery}
@@ -192,6 +214,24 @@ export const ControlCentreView: React.FC<ControlCentreViewProps> = ({
               )}
             >
               {enrichmentPaused ? "PAUSED" : "ACTIVE"}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between p-3 bg-surface-card rounded-lg border border-surface-border">
+            <div>
+              <div className="font-semibold text-slate-200">Paper Trade Entries</div>
+              <div className="text-[10px] text-muted">New simulated entries only; open positions keep being managed</div>
+            </div>
+            <button
+              onClick={handleToggleTrading}
+              className={cn(
+                "px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-colors",
+                tradingPaused
+                  ? "bg-warning/20 text-warning border border-warning/40"
+                  : "bg-success/20 text-success border border-success/40"
+              )}
+            >
+              {tradingPaused ? "PAUSED" : "ACTIVE"}
             </button>
           </div>
         </div>
@@ -233,7 +273,7 @@ export const ControlCentreView: React.FC<ControlCentreViewProps> = ({
               System Health & Infrastructure Telemetry
             </h4>
           </div>
-          <span className="text-muted">RPC Latency: {health?.rpc_latency_ms?.toFixed(1) || "28.5"}ms</span>
+          <span className="text-muted">RPC Latency: {health?.rpc_latency_ms ? `${health.rpc_latency_ms.toFixed(1)}ms` : "—"}</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -243,12 +283,12 @@ export const ControlCentreView: React.FC<ControlCentreViewProps> = ({
                 <span className="font-bold text-slate-200">{src.source_name}</span>
                 <span className={cn(
                   "w-2 h-2 rounded-full",
-                  src.status === "connected" ? "bg-success animate-pulse" : "bg-warning"
+                  ["connected", "active"].includes(src.status) ? "bg-success animate-pulse" : "bg-warning"
                 )} />
               </div>
               <div className="text-[10px] text-muted flex justify-between">
                 <span>Protocol: {src.type}</span>
-                <span>{src.latency_ms}ms</span>
+                <span>{src.latency_ms != null ? `${src.latency_ms}ms` : "—"}</span>
               </div>
             </div>
           ))}
