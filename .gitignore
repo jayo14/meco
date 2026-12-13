@@ -49,3 +49,9 @@ node_modules/
 frontend/node_modules/
 frontend/dist/
 dist/
+
+
+# Miscellaneous
+Meco_Autonomous_Trading_Roadmap.docx
+meco_prompt_pack.zip
+plans/
