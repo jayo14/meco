@@ -1,5 +1,7 @@
 # Meco 📡
 
+> The roadmap to an autonomous trader is in [docs/plan](docs/plan/README.md). Trading is paper only today.
+
 Meco is a high-resolution, data-driven Solana meme coin signal ingestion and analysis engine. It listens to specific Telegram channels, extracts token contract addresses in real-time, validates them on-chain, and tracks their exact market price and liquidity trajectories over scheduled checkpoints via DexScreener.
 
 Meco is built to answer one question: **"What actually happens to a token's price and liquidity *after* it is called?"**

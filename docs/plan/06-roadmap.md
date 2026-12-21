@@ -13,6 +13,10 @@ Each batch ends with tests passing and something you can run. Dates are targets.
 
 Later: arbitrage, LLM fine-tuning, multiple users, on-chain vault.
 
+**Batch 1 is done.** The signer crate holds only the spending rules so far: no keys, no signing.
+
+After pulling: run `alembic upgrade head` and set `API_AUTH_TOKEN`, or operator actions stay off.
+
 ## Honest expectation for Dec 31
 Autonomous **practice** trading with a usable web client is achievable. Live trading with tiny
 caps is possible but tight. Profit is not something the schedule can deliver: by Dec 31 there will

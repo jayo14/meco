@@ -34,3 +34,6 @@ no model training loop connected to decisions.
 | 10 | Medium | Read endpoints are unauthenticated |
 | 11 | Medium | Exits are checked every 15s by polling, while the typical peak is at about 120s |
 | 12 | Low | 362 ruff errors; two parallel data paths (`signals` and `tokens`) |
+
+## Status (2026-12-21)
+Fixed with tests: 1, 2, 3, 6, 8, 9. Open: 4, 5, 7, 10, 11, 12 (Batches 2 and 4).
