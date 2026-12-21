@@ -55,3 +55,6 @@ dist/
 Meco_Autonomous_Trading_Roadmap.docx
 meco_prompt_pack.zip
 plans/
+
+# Rust
+signer/target/
