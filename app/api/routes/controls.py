@@ -117,6 +117,20 @@ async def _apply_command(cmd: OperatorControlCommand) -> dict:
             "closed_at": now.isoformat(),
         }
 
+    if action == "sell_all":
+        if not cmd.confirmation:
+            raise HTTPException(status_code=400, detail="Confirmation required to sell everything.")
+        sell = system_state.pipeline.close_position_now if system_state.pipeline else None
+        sold = 0
+        for pos in list(engine.position_manager.open_positions.values()):
+            if sell:
+                result = await sell(pos.position_id)
+            else:
+                result = engine.sell_position(pos.position_id, pos.current_mark_price)
+            sold += result is not None
+        system_state.log_event("WARNING", f"Sold {sold} open positions at the owner's request.")
+        return {"success": True, "action": action, "sold": sold}
+
     if action == "trigger_investigation":
         pipeline = system_state.pipeline
         if pipeline is None or not cmd.target_id:

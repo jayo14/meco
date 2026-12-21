@@ -19,6 +19,7 @@ from app.control.store import load_controls
 from app.database.models import (
     AgentInvestigationResult,
     OperatorStateRecord,
+    Signal,
     PaperPositionRecord,
     Token,
     TokenDecisionRecord,
@@ -248,3 +249,30 @@ async def test_health_reports_real_state(api):
 async def test_sse_stream_emits_real_portfolio(api):
     resp = await api.get("/api/stream/events", params={"limit": 2})
     assert resp.status_code == 200 and "portfolio_equity" in resp.text
+
+
+async def test_calls_show_the_contract_and_the_decision(api, seeded):
+    mint = seeded
+    now = datetime.now(timezone.utc)
+    async with SessionLocal() as s:
+        s.add(
+            Signal(
+                chat_id=-100, message_id=uuid.uuid4().int % 10**12, message_text="call",
+                message_created_at=now, token_address=mint, source_name="Alpha group",
+            )  # fmt: skip
+        )
+        await s.commit()
+    calls = (await api.get("/api/calls", params={"limit": 200})).json()
+    async with SessionLocal() as s:
+        await s.execute(delete(Signal).where(Signal.token_address == mint))
+        await s.commit()
+    mine = next(c for c in calls if c["mint_address"] == mint)
+    assert mine["source"] == "Alpha group"
+    assert mine["decision"]
+
+
+async def test_sell_all_needs_confirmation(api):
+    reply = await api.post("/api/controls/execute", json={"action": "sell_all"})
+    assert reply.status_code == 400
+    body = {"action": "sell_all", "confirmation": True}
+    assert (await api.post("/api/controls/execute", json=body)).json()["success"]

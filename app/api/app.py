@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routes.agents import router as agents_router
 from app.api.routes.auth import router as auth_router
+from app.api.routes.calls import router as calls_router
 from app.api.routes.controls import router as controls_router
 from app.api.routes.decisions import router as decisions_router
 from app.api.routes.discovery import router as discovery_router
@@ -97,6 +98,7 @@ def create_app() -> FastAPI:
         controls_router,
         limits_router,
         settings_router,
+        calls_router,
         stream_router,
     ):
         app.include_router(router, prefix="/api", dependencies=owner_only)
