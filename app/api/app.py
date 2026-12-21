@@ -19,6 +19,7 @@ from app.api.routes.health import router as health_router
 from app.api.routes.limits import router as limits_router
 from app.api.routes.overview import router as overview_router
 from app.api.routes.research import router as research_router
+from app.api.routes.settings import router as settings_router
 from app.api.routes.stream import router as stream_router
 from app.api.routes.tokens import router as tokens_router
 from app.api.routes.trading import router as trading_router
@@ -95,6 +96,7 @@ def create_app() -> FastAPI:
         health_router,
         controls_router,
         limits_router,
+        settings_router,
         stream_router,
     ):
         app.include_router(router, prefix="/api", dependencies=owner_only)

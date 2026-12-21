@@ -16,9 +16,9 @@ from typing import Any
 
 import uvicorn
 
-from app.agents.llm.client import LLMClient
 from app.agents.review import TradeReviewer
 from app.config.settings import get_settings
+from app.control.llm_settings import build_llm_client
 from app.database.session import SessionLocal
 from app.discovery.engine import DiscoveryEngine
 from app.discovery.models import NormalizedDiscoveryEvent
@@ -148,7 +148,8 @@ async def run_supervisor(
 
         # 3. Investigation -> decision -> paper trading pipeline
         if run_pipeline:
-            llm = LLMClient()
+            async with SessionLocal() as session:
+                llm = await build_llm_client(session, (settings.api_auth_token or "").strip())
             pipeline = TradingPipeline(
                 SessionLocal,
                 system_state.paper_engine,
@@ -161,7 +162,7 @@ async def run_supervisor(
                     max_token_age_seconds=settings.pipeline_max_token_age_seconds,
                     enable_trading=settings.enable_paper_trading,
                 ),
-                reviewer=TradeReviewer(llm) if llm.enabled else None,
+                reviewer=TradeReviewer(llm),
                 route_check=(
                     RoundTripCheck(
                         JupiterClient(settings.jupiter_api_key),

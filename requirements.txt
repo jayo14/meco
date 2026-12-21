@@ -10,6 +10,9 @@ click==8.5.0
 construct==2.10.70
 construct-typing==0.8.1
 cryptg==0.6.0
+cffi==2.1.1
+cryptography==51.0.1
+pycparser==3.12
 fastapi==0.142.2
 h11==0.16.0
 h2==4.4.1
