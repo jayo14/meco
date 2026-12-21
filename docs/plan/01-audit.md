@@ -36,4 +36,10 @@ no model training loop connected to decisions.
 | 12 | Low | 362 ruff errors; two parallel data paths (`signals` and `tokens`) |
 
 ## Status (2026-12-21)
-Fixed with tests: 1, 2, 3, 6, 8, 9. Open: 4, 5, 7, 10, 11, 12 (Batches 2 and 4).
+Fixed with tests: 1, 2, 3, 4, 5, 6, 8, 9, 11. Open: 10 (Batch 4), 12 (Batch 6).
+
+7 is partly fixed: an entry needs a working Jupiter buy and sell route, which is not a full
+on-chain sell simulation (that comes with the signer in Batch 5).
+
+Also found and fixed in Batch 2: holder balances were read in the wrong response shape, so holder
+data was always empty against a real RPC; and RPC URLs with API keys could reach the logs.

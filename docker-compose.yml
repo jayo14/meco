@@ -27,6 +27,8 @@ services:
       - .env
     environment:
       - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/meco
+      # Keep the login session on the volume so a rebuild does not sign you out.
+      - TELEGRAM_SESSION_NAME=data/meco
     depends_on:
       db:
         condition: service_healthy

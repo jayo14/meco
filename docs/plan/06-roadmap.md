@@ -15,6 +15,10 @@ Later: arbitrage, LLM fine-tuning, multiple users, on-chain vault.
 
 **Batch 1 is done.** The signer crate holds only the spending rules so far: no keys, no signing.
 
+**Batch 2 code is done** (2026-12-21). Still to do by you: start it on the VPS
+([DEPLOY.md](../DEPLOY.md)). Merging the `signals` and `tokens` paths moved to Batch 6: it is a
+data migration that changes no behaviour, so it should not delay data collection.
+
 After pulling: run `alembic upgrade head` and set `API_AUTH_TOKEN`, or operator actions stay off.
 
 ## Honest expectation for Dec 31
@@ -40,7 +44,7 @@ be only about a week of new data.
 - Set `ENABLE_SOLANA_RPC_DISCOVERY=false`: it fetches a transaction for every launch and would
   use up the allowance. PumpPortal already covers launches.
 - Swaps are sent through Jupiter `/execute`, which lands them without our RPC.
-- Batch 2 adds rate limiting and RPC fallback. Pay for a plan only if real limits are hit.
+- RPC calls are rate limited per provider and fail over automatically. Pay only if real limits are hit.
 
 ## Engineering rules
 One reason to change per module; depend on ports; no abstraction without a second use; no
