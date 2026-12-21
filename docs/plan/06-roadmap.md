@@ -21,6 +21,11 @@ data migration that changes no behaviour, so it should not delay data collection
 
 After pulling: run `alembic upgrade head` and set `API_AUTH_TOKEN`, or operator actions stay off.
 
+**Batch 3 is done** (2026-12-21). Models run beside the decision, never before it. Only the
+OpenAI-compatible provider is built; an Anthropic one waits until it is needed. Encrypted key
+storage moves to Batch 4, with the settings screen. The daily limits count calls and tokens, not
+money, and reset on restart.
+
 ## Honest expectation for Dec 31
 Autonomous **practice** trading with a usable web client is achievable. Live trading with tiny
 caps is possible but tight. Profit is not something the schedule can deliver: by Dec 31 there will

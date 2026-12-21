@@ -46,7 +46,8 @@ risk gateway -> order.
 
 **Slow path (LLM, concurrent):** the orchestrator plans within a token and money budget and
 dispatches `research`, `social`, `market`, `deployer` and a `critic` that argues against the trade.
-Its output may only **veto a pending order, shrink a size, or exit early**. It can never raise a
+Its output may only **veto a pending order, shrink a size, or exit early** (a ruling that arrives
+after entry sells or trims the position). It can never raise a
 size, loosen a limit or call the signer.
 
 An **ops agent** watches health and explains incidents. The **learner** is described in doc 4.

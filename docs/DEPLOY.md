@@ -35,6 +35,11 @@ Enter your phone number and the code, wait for it to start listening, then press
 To find a channel's ID, leave `TELEGRAM_CHANNELS` at any number, run the command again and read
 `IGNORED MESSAGE | chat_id=...` when the channel posts.
 
+Check that your models answer before starting:
+```bash
+docker compose run --rm app python -m app.agents.llm.check
+```
+
 ## 3. Start everything
 ```bash
 docker compose --profile telegram up -d
@@ -53,6 +58,12 @@ Then open http://localhost:8000. Do not expose port 8000 to the internet.
 ```bash
 git pull && docker compose --profile telegram up -d --build
 ```
+
+## Model reviews
+The rules decide and enter without waiting for a model. The analysts, critic and orchestrator then
+review each approved trade and can only block, shrink or exit it. With no model, or if it fails or
+hits its daily limit, the rules alone decide.
+`curl -H "Authorization: Bearer $API_AUTH_TOKEN" http://127.0.0.1:8000/api/agents/reviews`
 
 ## Channel results
 `curl http://127.0.0.1:8000/api/research/sources` lists each channel's recorded 5 and 15 minute

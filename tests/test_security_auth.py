@@ -27,3 +27,15 @@ async def test_disabled_when_no_token_is_configured(monkeypatch, path, body):
 async def test_rejects_missing_or_wrong_token(monkeypatch, path, body, headers):
     monkeypatch.setattr(get_settings(), "api_auth_token", "right-token")
     assert (await _post(path, body, headers)).status_code == 401
+
+
+async def test_trade_reviews_need_the_operator_token(monkeypatch):
+    monkeypatch.setattr(get_settings(), "api_auth_token", "right-token")
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        refused = await client.get("/api/agents/reviews")
+        allowed = await client.get(
+            "/api/agents/reviews", headers={"Authorization": "Bearer right-token"}
+        )
+    assert refused.status_code == 401
+    assert allowed.status_code == 200

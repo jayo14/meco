@@ -10,7 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import AgentInvestigationItem
 from app.api.state import system_state
-from app.database.models import AgentInvestigationResult, Token, TokenInvestigation
+from app.database.models import (
+    AgentInvestigationResult,
+    Token,
+    TokenInvestigation,
+    TradeReviewRecord,
+)
 from app.database.session import get_db
 from app.security.auth import verify_operator_access
 
@@ -106,3 +111,25 @@ async def trigger_investigation(payload: InvestigateRequest, db: AsyncSession = 
         "token_mint": token.mint_address,
         "dispatched_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@router.get("/reviews", dependencies=[Depends(verify_operator_access)])
+async def list_trade_reviews(
+    limit: int = Query(50, ge=1, le=200), db: AsyncSession = Depends(get_db)
+) -> list[dict]:
+    """Latest model rulings on approved trades, with what each agent said."""
+    stmt = select(TradeReviewRecord).order_by(desc(TradeReviewRecord.created_at)).limit(limit)
+    return [
+        {
+            "mint_address": r.mint_address,
+            "action": r.action,
+            "size_fraction": r.size_fraction,
+            "reason": r.reason,
+            "opinions": r.opinions,
+            "model": r.model,
+            "tokens_used": r.tokens_used,
+            "applied_to": r.applied_to,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in (await db.execute(stmt)).scalars()
+    ]
