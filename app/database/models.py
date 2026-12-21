@@ -1554,3 +1554,25 @@ class OperatorStateRecord(Base):
 
     key: Mapped[str] = mapped_column(String(32), primary_key=True)
     value: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class TradeReviewRecord(Base):
+    """A model ruling on an approved trade, kept to measure whether the models help."""
+
+    __tablename__ = "trade_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    decision_id: Mapped[str] = mapped_column(String(36), index=True)
+    mint_address: Mapped[str] = mapped_column(String(64), index=True)
+    action: Mapped[str] = mapped_column(String(8))
+    size_fraction: Mapped[float] = mapped_column(Float)
+    reason: Mapped[str] = mapped_column(Text)
+    opinions: Mapped[dict] = mapped_column(JSON)
+    model: Mapped[str] = mapped_column(String(128))
+    tokens_used: Mapped[int] = mapped_column(Integer)
+    applied_to: Mapped[str] = mapped_column(String(8))  # entry | position | none
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        index=True,
+    )

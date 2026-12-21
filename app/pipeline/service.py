@@ -28,9 +28,17 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.llm.client import LLMClient
+from app.agents.llm.models import LLMConfig
 from app.agents.models import TokenInvestigationRequest
 from app.agents.orchestrator import AgentOrchestrator
-from app.database.models import EnrichmentTask, Token, TokenDecisionRecord
+from app.agents.review import TradeReview, TradeReviewer
+from app.database.models import (
+    EnrichmentTask,
+    Token,
+    TokenDecisionRecord,
+    TradeReviewRecord,
+)
 from app.decision.bridge import build_decision_input_from_db
 from app.decision.engine import DecisionEngine
 from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisionResult
@@ -38,8 +46,9 @@ from app.intelligence.lifecycle import TokenLifecycleState
 from app.intelligence.liquidity import capture_token_liquidity_snapshot
 from app.market.dexscreener import MarketPair, get_token_pairs
 from app.market.snapshot import select_primary_pair
+from app.trading.accounting import quantize_usd
 from app.trading.engine import PaperTradingEngine
-from app.trading.models import PaperOrder, PaperPosition, ProposalStatus
+from app.trading.models import ExitReason, PaperOrder, PaperPosition, ProposalStatus
 from app.trading.persistence import PersistenceManager
 from app.trading.route_check import RouteVerdict
 
@@ -111,12 +120,19 @@ class TradingPipeline:
         pairs_fetcher: PairsFetcher = get_token_pairs,
         config: PipelineConfig | None = None,
         route_check: RouteCheck | None = None,
+        reviewer: TradeReviewer | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.engine = engine
         self.state = state  # MecoSystemState (pause flags, active strategies, event log)
         self.decision_engine = decision_engine or DecisionEngine()
-        self.agents = agent_orchestrator or AgentOrchestrator()
+        # Fast path: rules only. A model must never sit between a signal and an order.
+        self.agents = agent_orchestrator or AgentOrchestrator(
+            llm_client=LLMClient(LLMConfig(provider="none"))
+        )
+        self.reviewer = reviewer
+        self._reviews: set[asyncio.Task] = set()
+        self._ruled_at_entry: set[str] = set()  # decision ids
         self.fetch_pairs = pairs_fetcher
         self.route_check = route_check
         self.config = config or PipelineConfig()
@@ -162,6 +178,9 @@ class TradingPipeline:
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
         self._tasks = []
+        for review in list(self._reviews):
+            review.cancel()
+        await asyncio.gather(*self._reviews, return_exceptions=True)
         try:
             await self.snapshot_portfolio()  # final ledger checkpoint
         except Exception:  # noqa: BLE001
@@ -297,8 +316,70 @@ class TradingPipeline:
             and self.config.enable_trading
             and not self._trading_paused()
         ):
-            await self.try_enter(decision, token_input)
+            await self._enter_with_review(decision, token_input)
         return decision
+
+    # ------------------------------------------------------------------ slow path
+
+    async def _enter_with_review(
+        self, decision: TokenDecisionResult, token_input: TokenDecisionInput
+    ) -> None:
+        """Enter on the rules; the models review alongside and may only block or reduce."""
+        if self.reviewer is None:
+            await self.try_enter(decision, token_input)
+            return
+        review = asyncio.create_task(self.reviewer.review(decision, token_input))
+        opened = await self.try_enter(decision, token_input, review)
+        follow_up = asyncio.create_task(self._follow_up(review, decision, opened))
+        self._reviews.add(follow_up)
+        follow_up.add_done_callback(self._reviews.discard)
+
+    async def drain_reviews(self) -> None:
+        """Wait for outstanding reviews to finish and be applied."""
+        await asyncio.gather(*self._reviews, return_exceptions=True)
+
+    async def _follow_up(
+        self,
+        review: asyncio.Task,
+        decision: TokenDecisionResult,
+        opened: list[PaperPosition],
+    ) -> None:
+        try:
+            ruling: TradeReview | None = await review
+            if ruling is None:
+                return
+            mint = decision.mint_address
+            applied_to = "none"
+            if decision.decision_id in self._ruled_at_entry:
+                self._ruled_at_entry.discard(decision.decision_id)
+                applied_to = "entry"
+            elif ruling.action != "proceed":
+                veto = ruling.action == "veto"
+                reason = ExitReason.REVIEW_VETO if veto else ExitReason.REVIEW_SHRINK
+                fraction = Decimal("1") - Decimal(str(ruling.size_fraction))
+                for position in opened:
+                    if await self._sell(position.position_id, reason, fraction):
+                        applied_to = "position"
+            async with self.session_factory() as session, session.begin():
+                session.add(
+                    TradeReviewRecord(
+                        decision_id=decision.decision_id,
+                        mint_address=mint,
+                        action=ruling.action,
+                        size_fraction=ruling.size_fraction,
+                        reason=ruling.reason,
+                        opinions=ruling.opinions,
+                        model=ruling.model,
+                        tokens_used=ruling.tokens_used,
+                        applied_to=applied_to,
+                    )
+                )
+            self._log("INFO", f"Review of {mint[:10]}…: {ruling.action} ({ruling.reason[:120]})")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._record_error(f"review of {decision.mint_address[:10]}…: {exc}")
+            logger.exception("Trade review failed for %s", decision.mint_address)
 
     async def _refresh_snapshot_if_stale(self, session: AsyncSession, token: Token) -> None:
         from app.database.models import TokenMarketSnapshot
@@ -356,7 +437,12 @@ class TradingPipeline:
     def _has_open_position(self, mint: str) -> bool:
         return any(p.mint_address == mint for p in self.engine.position_manager.all_active_positions())
 
-    async def try_enter(self, decision: TokenDecisionResult, token_input: TokenDecisionInput) -> list[PaperPosition]:
+    async def try_enter(
+        self,
+        decision: TokenDecisionResult,
+        token_input: TokenDecisionInput,
+        review: asyncio.Task | None = None,
+    ) -> list[PaperPosition]:
         mint = decision.mint_address
         if self._has_open_position(mint):
             return []
@@ -380,6 +466,16 @@ class TradingPipeline:
                 self._log("WARNING", f"Skipped entry on {mint[:10]}…: {verdict.reason}")
                 return []
 
+        # A ruling that is already in applies before any money moves.
+        size_share = Decimal("1")
+        if review is not None and review.done() and review.exception() is None:
+            ruling = review.result()
+            if ruling is not None and ruling.action != "proceed":
+                self._ruled_at_entry.add(decision.decision_id)
+                if ruling.action == "veto":
+                    return []
+                size_share = Decimal(str(ruling.size_fraction))
+
         opened: list[PaperPosition] = []
         now = datetime.now(timezone.utc)
         for strategy_id in self._enabled_strategies():
@@ -391,6 +487,9 @@ class TradingPipeline:
             if proposal is None:
                 continue
             self.stats.proposals_created += 1
+            proposal.proposed_position_size_usd = quantize_usd(
+                proposal.proposed_position_size_usd * size_share
+            )
             async with self.session_factory() as session:
                 await PersistenceManager.save_proposal(session, proposal)
 
@@ -518,7 +617,13 @@ class TradingPipeline:
         return await self.evaluate_token(token.id, mint)
 
     async def close_position_now(self, position_id: str) -> tuple[PaperPosition, PaperOrder] | None:
-        """Operator manual exit at a fresh mark; ledger and DB are updated consistently."""
+        """Operator manual exit."""
+        return await self._sell(position_id, ExitReason.MANUAL_EXIT)
+
+    async def _sell(
+        self, position_id: str, reason: ExitReason, fraction: Decimal = Decimal("1")
+    ) -> tuple[PaperPosition, PaperOrder] | None:
+        """Sell at a fresh mark; ledger and DB are updated consistently."""
         pos = self.engine.position_manager.open_positions.get(position_id)
         if pos is None:
             return None
@@ -530,15 +635,18 @@ class TradingPipeline:
                 price = _to_decimal(primary.price_usd) or price
                 liq = _to_decimal(primary.liquidity_usd)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Manual close using last mark (fetch failed): %s", exc)
-        result = self.engine.close_position_manually(position_id, price, liq)
+            logger.warning("Selling at last mark (fetch failed): %s", exc)
+        result = self.engine.sell_position(
+            position_id, price, liq, fraction=fraction, reason=reason
+        )
         if result is None:
             return None
         position, order = result
         async with self.session_factory() as session:
             await PersistenceManager.save_position(session, position)
             await PersistenceManager.save_order(session, order)
-        self.stats.positions_closed += 1
+        if position.status.value == "closed":
+            self.stats.positions_closed += 1
         await self.snapshot_portfolio()
         return result
 

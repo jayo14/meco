@@ -8,9 +8,8 @@ Does not enable live trading or wallet signing.
 from datetime import datetime, timezone
 from decimal import Decimal
 import logging
-from typing import Any
 
-from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisionResult
+from app.decision.models import TokenDecisionInput, TokenDecisionResult
 from app.trading.accounting import PortfolioAccount, quantize_usd
 from app.trading.execution import ExecutionSimulatorConfig, PaperExecutionSimulator
 from app.trading.models import (
@@ -22,14 +21,13 @@ from app.trading.models import (
     PortfolioSnapshot,
     PositionStatus,
     ProposalStatus,
-    SimulatedExecutionResult,
     TradeProposal,
 )
 from app.trading.performance import PerformanceAnalyzer, TradingPerformanceReport
 from app.trading.position_manager import PositionManager
 from app.trading.risk_gateway import PreTradeRiskGateway, RiskGatewayConfig
 from app.trading.sizing import PositionSizer, PositionSizingConfig
-from app.trading.strategy import BaseTradingStrategy, StrategyRegistry
+from app.trading.strategy import StrategyRegistry
 
 logger = logging.getLogger("meco.trading.engine")
 
@@ -255,18 +253,22 @@ class PaperTradingEngine:
             as_of=as_of,
         )
 
-    def close_position_manually(
+    def sell_position(
         self,
         position_id: str,
         mark_price: Decimal,
         pool_liquidity_usd: Decimal | None = None,
         as_of: datetime | None = None,
+        *,
+        fraction: Decimal = Decimal("1"),
+        reason: ExitReason = ExitReason.MANUAL_EXIT,
     ) -> tuple[PaperPosition, PaperOrder] | None:
         """
-        Operator-initiated full exit. Runs the sale through the execution simulator and
-        settles the portfolio ledger (the previous API path bypassed accounting and
-        stranded the position's capital).
+        Sell all or part of a position outside the exit rules (operator or model review), through
+        the execution simulator, and settle the ledger.
         """
+        if not Decimal("0") < fraction <= Decimal("1"):
+            raise ValueError("fraction must be in (0, 1]")
         pos = self.position_manager.open_positions.get(position_id)
         if pos is None:
             return None
@@ -275,7 +277,9 @@ class PaperTradingEngine:
             pos.initial_pool_liquidity_usd or Decimal("1000.00")
         )
         self.position_manager.update_mark_price(position_id, mark_price, as_of=now)
-        size_usd = quantize_usd(pos.quantity * mark_price)
+        held = pos.quantity
+        sold = held if fraction == 1 else held * fraction
+        size_usd = quantize_usd(sold * mark_price)
         sim = self.execution_simulator.simulate_order(
             side=OrderSide.SELL,
             requested_size_usd=size_usd,
@@ -286,18 +290,18 @@ class PaperTradingEngine:
         )
         if sim.success and sim.fill_fraction >= Decimal("0.99"):
             # Tokens sold * slipped execution price (sell-side friction is charged).
-            qty = pos.quantity
+            qty = sold
             exit_price, fee = sim.executed_price, sim.total_fee_usd
             proceeds = quantize_usd(qty * exit_price)
         elif liquidity <= Decimal("0.00") or mark_price <= Decimal("0"):
-            qty, exit_price, fee, proceeds = pos.quantity, Decimal("0"), Decimal("0.00"), Decimal("0.00")
+            qty, exit_price, fee, proceeds = sold, Decimal("0"), Decimal("0.00"), Decimal("0.00")
         else:
             # Pool too shallow for an orderly exit at this size: honour the operator override but
             # pessimistically (full 10% haircut) rather than pretending spot is achievable.
-            qty, fee = pos.quantity, sim.total_fee_usd if sim.success else Decimal("0.05")
+            qty, fee = sold, sim.total_fee_usd if sim.success else Decimal("0.05")
             exit_price = mark_price * Decimal("0.90")
             proceeds = quantize_usd(qty * exit_price)
-        cost_basis = pos.capital_committed
+        cost_basis = quantize_usd(pos.capital_committed * fraction)
         realised = quantize_usd(proceeds - cost_basis)
         self.account.record_exit(
             capital_returned=cost_basis, realised_pnl=realised, fee=fee, as_of=now
@@ -315,14 +319,20 @@ class PaperTradingEngine:
             status="completed",
             created_at=now,
             executed_at=now,
-            details={"reason": "manual_exit"},
+            details={"reason": reason.value},
         )
         pos.exit_history.append(order)
         pos.realised_pnl_usd = quantize_usd(pos.realised_pnl_usd + realised)
         pos.total_fees_paid_usd = quantize_usd(pos.total_fees_paid_usd + fee)
+        if fraction < 1:
+            pos.status = PositionStatus.PARTIALLY_EXITED
+            pos.quantity = held - sold
+            pos.capital_committed = quantize_usd(pos.capital_committed - cost_basis)
+            pos.unrealised_pnl_usd = quantize_usd((mark_price - pos.entry_price) * pos.quantity)
+            return pos, order
         pos.status = PositionStatus.CLOSED
         pos.closed_at = now
-        pos.exit_reason = ExitReason.MANUAL_EXIT
+        pos.exit_reason = reason
         pos.quantity = Decimal("0.00")
         pos.capital_committed = Decimal("0.00")
         pos.unrealised_pnl_usd = Decimal("0.00")

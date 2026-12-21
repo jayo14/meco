@@ -1,4 +1,5 @@
 """Pipeline + exit-accounting tests (real DB, injected market fetcher; no network)."""
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -7,6 +8,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select
 
+from app.agents.review import TradeReview
 from app.database.models import (
     AgentInvestigationResult,
     DiscoveryEvent,
@@ -20,6 +22,7 @@ from app.database.models import (
     TokenLifecycleEvent,
     TokenMarketSnapshot,
     TokenSecurityProfile,
+    TradeReviewRecord,
 )
 from app.database.session import SessionLocal
 from app.market.dexscreener import MarketPair
@@ -60,7 +63,7 @@ def test_manual_close_settles_ledger_and_charges_sell_friction():
     assert pos is not None and eng.account.available_capital < Decimal("10000")
     spot = pos.current_mark_price
     qty = pos.quantity
-    closed, order = eng.close_position_manually(pos.position_id, spot, Decimal("100000"))
+    closed, order = eng.sell_position(pos.position_id, spot, Decimal("100000"))
     # Sell executes BELOW spot: proceeds strictly less than qty * spot.
     assert order.executed_price < spot
     assert order.executed_size_usd < qty * spot
@@ -314,3 +317,63 @@ async def test_proposals_endpoint_defaults_to_pending_only(enriched_token):
         everything = (await c.get("/api/trading/proposals", params={"status": "all", "limit": 200})).json()
     assert all(p["status"] == "pending" for p in pending)
     assert any(p["mint_address"] == mint and p["status"] == "executed" for p in everything)
+
+
+class _Reviewer:
+    def __init__(self, action, size_fraction, delay=0.0):
+        self.ruling = TradeReview(action=action, size_fraction=size_fraction, reason="test")
+        self.delay = delay
+
+    async def review(self, decision, data):
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return self.ruling
+
+
+async def _review_records(mint):
+    async with SessionLocal() as s:
+        rows = (
+            await s.execute(select(TradeReviewRecord).where(TradeReviewRecord.mint_address == mint))
+        ).scalars().all()
+        await s.execute(delete(TradeReviewRecord).where(TradeReviewRecord.mint_address == mint))
+        await s.commit()
+    return rows
+
+
+@pytest.mark.parametrize("action,share", [("veto", 0.0), ("shrink", 0.25)])
+async def test_late_ruling_reduces_the_open_position(enriched_token, action, share):
+    _, mint = enriched_token
+    pipe, _calls = make_pipeline(mint, [make_pair(mint)])
+    pipe.reviewer = _Reviewer(action, share, delay=0.2)
+
+    await pipe.run_decision_cycle(only_mints=[mint])
+    entered = pipe.engine.position_manager.all_active_positions()
+    assert entered, "the rules enter without waiting for the models"
+    full_size = entered[0].capital_committed
+    await pipe.drain_reviews()
+
+    remaining = pipe.engine.position_manager.all_active_positions()
+    if action == "veto":
+        assert not remaining
+    else:
+        assert remaining[0].capital_committed == pytest.approx(full_size / 4, abs=Decimal("0.02"))
+    assert pipe.engine.reconcile_accounting()[0]
+    assert [r.applied_to for r in await _review_records(mint)] == ["position"]
+
+
+async def test_ruling_already_in_blocks_the_entry(enriched_token):
+    _, mint = enriched_token
+    pipe, _calls = make_pipeline(mint, [make_pair(mint)])
+    pipe.reviewer = _Reviewer("veto", 0.0)
+
+    async def slow_route_check(m):
+        await asyncio.sleep(0.1)  # gives the review time to finish first
+        return RouteVerdict(True, "ok")
+
+    pipe.route_check = slow_route_check
+    await pipe.run_decision_cycle(only_mints=[mint])
+    await pipe.drain_reviews()
+
+    assert not pipe.engine.position_manager.all_active_positions()
+    assert pipe.stats.positions_opened == 0
+    assert [r.applied_to for r in await _review_records(mint)] == ["entry"]

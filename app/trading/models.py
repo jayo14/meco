@@ -54,6 +54,8 @@ class ExitReason(str, Enum):
     STRATEGY_INVALIDATION = "strategy_invalidation"
     EMERGENCY_STOP = "emergency_stop"
     MANUAL_EXIT = "manual_exit"
+    REVIEW_VETO = "review_veto"
+    REVIEW_SHRINK = "review_shrink"
 
 
 class StopLossConfig(BaseModel):

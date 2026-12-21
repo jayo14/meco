@@ -102,7 +102,7 @@ async def _apply_command(cmd: OperatorControlCommand) -> dict:
             result = await pipeline.close_position_now(pos_id)
         else:  # API running standalone: settle in-memory ledger only (no market fetch / persistence)
             pos = engine.position_manager.open_positions[pos_id]
-            result = engine.close_position_manually(pos_id, pos.current_mark_price)
+            result = engine.sell_position(pos_id, pos.current_mark_price)
         if result is None:
             raise HTTPException(status_code=404, detail=f"Position '{pos_id}' not found or already closed.")
         closed, order = result
