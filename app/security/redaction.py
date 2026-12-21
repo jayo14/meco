@@ -38,7 +38,12 @@ REDACTION_PATTERNS = [
         re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{85,90}\b"),
         "[REDACTED_SOLANA_PRIVATE_KEY]",
     ),
-    # 7. Solana Byte Array Private Key (e.g., [142, 23, ... 64 ints])
+    # 7. RPC providers that carry the key in the URL path: https://host/v2/<key>
+    (
+        re.compile(r"(https?://[^/\s]+/v[23]/)[A-Za-z0-9_\-]{16,}"),
+        r"\1[REDACTED]",
+    ),
+    # 8. Solana Byte Array Private Key (e.g., [142, 23, ... 64 ints])
     (
         re.compile(r"\[(?:\s*\d{1,3}\s*,){60,}\s*\d{1,3}\s*\]"),
         "[REDACTED_BYTE_ARRAY_PRIVATE_KEY]",
@@ -59,26 +64,20 @@ def redact_sensitive_string(message: str) -> str:
 
 class LogRedactionFilter(logging.Filter):
     """
-    Standard library logging filter that intercepts LogRecord instances
-    and redacts secrets from msg and args before formatting.
+    Redacts secrets from the fully formatted message and traceback. Formatting first matters:
+    HTTP clients pass URL objects (not strings) as log arguments.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str):
-            record.msg = redact_sensitive_string(record.msg)
-
-        if record.args:
-            if isinstance(record.args, dict):
-                record.args = {
-                    k: redact_sensitive_string(v) if isinstance(v, str) else v
-                    for k, v in record.args.items()
-                }
-            elif isinstance(record.args, (list, tuple)):
-                record.args = tuple(
-                    redact_sensitive_string(arg) if isinstance(arg, str) else arg
-                    for arg in record.args
-                )
-
+        try:
+            record.msg = redact_sensitive_string(record.getMessage())
+            record.args = ()
+        except (TypeError, ValueError):
+            record.msg = redact_sensitive_string(str(record.msg))
+        if record.exc_info:
+            record.exc_text = redact_sensitive_string(
+                logging.Formatter().formatException(record.exc_info)
+            )
         return True
 
 
