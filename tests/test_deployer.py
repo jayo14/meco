@@ -6,7 +6,8 @@ from sqlalchemy import delete
 from app.database.models import Token, TokenMarketSnapshot
 from app.database.session import SessionLocal
 from app.decision.bridge import build_decision_input_from_db
-from app.decision.engine import DecisionEngine
+from app.decision.config import DecisionEngineConfig
+from app.decision.hard_rules import evaluate_hard_risk_rules
 
 
 def _token(mint: str, deployer: str, seen: datetime) -> Token:
@@ -52,7 +53,8 @@ async def test_deployer_with_a_collapsed_earlier_token_is_rejected():
         assert data.deployer_intelligence["known_rug_count"] == 1
         assert earlier.deployer_intelligence["known_rug_count"] == 0
         assert data.deployer_intelligence["total_deployed_tokens"] == 2
-        codes = {v.rule_code for v in DecisionEngine().evaluate(data).hard_risk_violations}
+        violations = evaluate_hard_risk_rules(data, DecisionEngineConfig().hard_rules)
+        codes = {v.rule_code for v in violations}
         assert "HR-MALICIOUS-DEPLOYER" in codes
     finally:
         async with SessionLocal() as s:
