@@ -3,6 +3,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
+from app.agents.llm.budget import DailyBudget
 from app.agents.llm.models import LLMConfig, LLMResponse
 from app.agents.llm.providers import (
     BaseLLMProvider,
@@ -10,6 +11,7 @@ from app.agents.llm.providers import (
     MockLLMProvider,
     OpenAILikeProvider,
 )
+from app.util.rate_limit import RateLimiter
 
 logger = logging.getLogger("meco.agents.llm.client")
 
@@ -25,6 +27,12 @@ class LLMClient:
     def __init__(self, config: LLMConfig | None = None) -> None:
         self.config = config or LLMConfig()
         self._provider_instance = self._build_provider(self.config)
+        self.budget = DailyBudget(self.config.daily_call_limit, self.config.daily_token_limit)
+        self.limiter = RateLimiter(self.config.requests_per_minute / 60.0)
+
+    @property
+    def enabled(self) -> bool:
+        return not isinstance(self._provider_instance, DisabledLLMProvider)
 
     def _build_provider(self, config: LLMConfig) -> BaseLLMProvider:
         provider = (config.provider or "none").lower()
@@ -42,14 +50,24 @@ class LLMClient:
         prompt_version: str,
         model_override: str | None = None,
     ) -> LLMResponse[T]:
+        if self.enabled:
+            if not self.budget.try_spend_call():
+                return LLMResponse[T](
+                    error="Daily model limit reached",
+                    provider=self.config.provider,
+                    prompt_version=prompt_version,
+                )
+            await self.limiter.wait()
         try:
-            return await self._provider_instance.generate_structured(
+            response = await self._provider_instance.generate_structured(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 response_schema=response_schema,
                 prompt_version=prompt_version,
                 model_override=model_override,
             )
+            self.budget.add_tokens(response.usage.total_tokens)
+            return response
         except Exception as exc:  # noqa: BLE001
             logger.error("LLM call failed: %s", type(exc).__name__)
             return LLMResponse[T](

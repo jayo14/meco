@@ -17,6 +17,16 @@ logger = logging.getLogger("meco.agents.llm.providers")
 T = TypeVar("T", bound=BaseModel)
 
 
+def extract_json_object(text: str) -> Any:
+    """The first JSON object in a reply that may include reasoning, prose or code fences."""
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL)
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("No JSON object in model reply")
+    value, _end = json.JSONDecoder().raw_decode(text[start:])
+    return value
+
+
 class BaseLLMProvider(ABC):
     def __init__(self, config: LLMConfig) -> None:
         self.config = config
@@ -207,14 +217,7 @@ class OpenAILikeProvider(BaseLLMProvider):
                     # Estimate cost: approx $0.15/1M input, $0.60/1M output for gpt-4o-mini
                     est_cost = (prompt_tokens * 0.00000015) + (completion_tokens * 0.0000006)
 
-                    # Extract JSON if enclosed in markdown
-                    json_text = raw_content.strip()
-                    if json_text.startswith("```"):
-                        json_match = re.search(r"```(?:json)?(.*?)```", json_text, re.DOTALL)
-                        if json_match:
-                            json_text = json_match.group(1).strip()
-
-                    parsed_dict = json.loads(json_text)
+                    parsed_dict = extract_json_object(raw_content)
                     parsed_obj = response_schema.model_validate(parsed_dict)
 
                     duration_ms = int((time.perf_counter() - start) * 1000)
@@ -235,6 +238,12 @@ class OpenAILikeProvider(BaseLLMProvider):
 
             except Exception as exc:
                 last_error = exc
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                # Many open-weight hosts reject JSON mode: drop it and ask again.
+                if status == 400 and payload.pop("response_format", None):
+                    continue
+                if status is not None and 400 <= status < 500 and status != 429:
+                    break  # a bad key or model name will not fix itself
                 logger.warning(
                     f"LLM request error ({type(exc).__name__}), "
                     f"attempt {retries + 1}/{self.config.max_retries + 1}: {exc}"
