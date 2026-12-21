@@ -24,10 +24,23 @@ be only about a week of new data.
 
 ## Needed from you
 1. A VPS (collection must not stop when a laptop sleeps). Start it early: data is the bottleneck.
-2. A paid Solana RPC (for example Helius) and a Jupiter API key.
+2. A free Solana RPC key and a free Jupiter API key (no paid plan needed to start; see below).
 3. Your LLM key(s) and a daily spend cap.
 4. The Telegram channels to watch, and the group for reports.
 5. A small amount of SOL you are prepared to lose entirely, when Batch 5 lands.
+
+## Running on free tiers (checked 2026-12-21)
+| Service | Free allowance | Used for |
+|---------|----------------|----------|
+| Helius | 1M credits a month, 10 requests/s, 1 send/s | Main RPC |
+| Alchemy | 30M compute units a month | Backup RPC |
+| Jupiter | 1 request/s, separate 50/s for `/execute` | Swaps and batch prices |
+
+- 1M credits is about 33,000 a day, so prices come from DexScreener and Jupiter, not the RPC.
+- Set `ENABLE_SOLANA_RPC_DISCOVERY=false`: it fetches a transaction for every launch and would
+  use up the allowance. PumpPortal already covers launches.
+- Swaps are sent through Jupiter `/execute`, which lands them without our RPC.
+- Batch 2 adds rate limiting and RPC fallback. Pay for a plan only if real limits are hit.
 
 ## Engineering rules
 One reason to change per module; depend on ports; no abstraction without a second use; no
