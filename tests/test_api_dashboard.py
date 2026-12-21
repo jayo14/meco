@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 
 from app.api.app import app
 from app.api.state import system_state
+from app.config.settings import get_settings
 from app.database.models import (
     AgentInvestigationResult,
     PaperPositionRecord,
@@ -29,9 +30,11 @@ FAKE_MARKERS = ("AlphaMeme", "SonicSolana", "RiskyCat", "Alpha Meme", "pos-demo"
 
 
 @pytest_asyncio.fixture
-async def api():
+async def api(monkeypatch):
+    monkeypatch.setattr(get_settings(), "api_auth_token", "test-token")
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    headers = {"Authorization": "Bearer test-token"}
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
         yield client
     system_state.is_discovery_paused = False
     system_state.is_enrichment_paused = False

@@ -65,7 +65,7 @@ class Settings(BaseSettings):
 
     # Security & API settings
     api_auth_token: str | None = None
-    api_host: str = "0.0.0.0"
+    api_host: str = "127.0.0.1"
     api_port: int = 8000
     cors_allowed_origins: str = (
         "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"

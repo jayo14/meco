@@ -174,6 +174,31 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   return res.json();
 }
 
+const TOKEN_KEY = "miko.operatorToken";
+
+/** POST with the operator token, asking for it once if the server rejects the request. */
+async function operatorPost<T>(url: string, body: unknown): Promise<T> {
+  const send = () =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${sessionStorage.getItem(TOKEN_KEY) ?? ""}`,
+      },
+      body: JSON.stringify(body),
+    });
+  let res = await send();
+  if (res.status === 401) {
+    const token = window.prompt("Enter your operator token");
+    if (token) {
+      sessionStorage.setItem(TOKEN_KEY, token.trim());
+      res = await send();
+    }
+  }
+  if (!res.ok) throw new Error(`API Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
 export const apiClient = {
   getOverview: () => fetchJson<SystemOverview>(`${BASE_URL}/overview`),
   getDiscoveryTokens: (params?: { limit?: number; source?: string; risk?: string }) => {
@@ -215,10 +240,8 @@ export const apiClient = {
     }>(`${BASE_URL}/controls/state`),
   getSystemHealth: () => fetchJson<SystemHealth>(`${BASE_URL}/health`),
   triggerInvestigation: (mint: string) =>
-    fetchJson<{ message: string; task_id?: string }>(`${BASE_URL}/agents/investigate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token_mint: mint }),
+    operatorPost<{ message: string; task_id?: string }>(`${BASE_URL}/agents/investigate`, {
+      token_mint: mint,
     }),
   executeControl: (command: {
     action: string;
@@ -227,13 +250,9 @@ export const apiClient = {
     parameters?: Record<string, any>;
     operator_notes?: string;
   }) =>
-    fetchJson<{ success: boolean; message?: string; [key: string]: any }>(
+    operatorPost<{ success: boolean; message?: string; [key: string]: any }>(
       `${BASE_URL}/controls/execute`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(command),
-      }
+      command
     ),
   createTelemetryStream: (onMessage: (data: any) => void) => {
     const es = new EventSource(`${BASE_URL}/stream/events`);

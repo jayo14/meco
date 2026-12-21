@@ -13,6 +13,7 @@ from app.api.schemas import AgentInvestigationItem
 from app.api.state import system_state
 from app.database.models import AgentInvestigationResult, Token, TokenInvestigation
 from app.database.session import get_db
+from app.security.auth import verify_operator_access
 
 logger = logging.getLogger("meco.api.agents")
 router = APIRouter(prefix="/agents", tags=["Agent Operations"])
@@ -77,7 +78,7 @@ async def list_agent_investigations(
     return items
 
 
-@router.post("/investigate")
+@router.post("/investigate", dependencies=[Depends(verify_operator_access)])
 async def trigger_investigation(payload: InvestigateRequest, db: AsyncSession = Depends(get_db)):
     """Queue an on-demand investigation + decision for an already-discovered token."""
     pipeline = system_state.pipeline

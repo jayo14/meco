@@ -1,7 +1,8 @@
 """
-API Authentication & Authorization Guards for Meco Control Centre (Phase 9).
+Operator authentication for every endpoint that changes state or spends money.
 """
 import logging
+import secrets
 
 from fastapi import Header, HTTPException, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -15,30 +16,20 @@ security_bearer = HTTPBearer(auto_error=False)
 def verify_operator_access(
     auth_header: HTTPAuthorizationCredentials | None = Security(security_bearer),  # noqa: B008
     x_api_key: str | None = Header(None, alias="X-API-Key"),
-) -> bool:
-    """
-    Verifies that the incoming request to operator control endpoints contains
-    valid authentication credentials when API_AUTH_TOKEN is configured.
-    """
-    settings = get_settings()
-    configured_token = settings.api_auth_token
-
-    # If no token is configured in environment, allow local loopback/dev access
-    if not configured_token or not configured_token.strip():
-        return True
-
-    provided_token = None
-    if auth_header and auth_header.credentials:
-        provided_token = auth_header.credentials.strip()
-    elif x_api_key and x_api_key.strip():
-        provided_token = x_api_key.strip()
-
-    if not provided_token or provided_token != configured_token.strip():
-        logger.warning("UNAUTHORIZED ACCESS ATTEMPT on operator control endpoint.")
+) -> None:
+    """Fail closed: with no API_AUTH_TOKEN configured, operator actions are disabled."""
+    configured = (get_settings().api_auth_token or "").strip()
+    if not configured:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing operator authorization credentials.",
-            headers={"WWW-Authenticate": "Bearer"},
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Operator actions are disabled until API_AUTH_TOKEN is set on the server.",
         )
 
-    return True
+    provided = (auth_header.credentials if auth_header else x_api_key or "").strip()
+    if not secrets.compare_digest(provided.encode(), configured.encode()):
+        logger.warning("Rejected operator request with missing or wrong credentials.")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing operator credentials.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
