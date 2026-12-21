@@ -5,12 +5,13 @@ Production-hardened with secure logging, CORS validation, and operator authentic
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes.agents import router as agents_router
+from app.api.routes.auth import router as auth_router
 from app.api.routes.controls import router as controls_router
 from app.api.routes.decisions import router as decisions_router
 from app.api.routes.discovery import router as discovery_router
@@ -24,6 +25,7 @@ from app.api.state import system_state
 from app.config.settings import get_settings
 from app.control.store import load_controls
 from app.database.session import SessionLocal
+from app.security.auth import CSRF_HEADER, verify_operator_access
 from app.security.redaction import setup_secure_logging
 
 
@@ -45,6 +47,9 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
         title="Meco Intelligence Dashboard & Control Centre API",
         version="1.0.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
         description="Comprehensive real-time monitoring and control gateway for Meco intelligence and paper trading operations.",
     )
 
@@ -63,20 +68,37 @@ def create_app() -> FastAPI:
         allow_origins=origins,
         allow_credentials=True,
         allow_methods=["*"],
-        allow_headers=["*"],
+        allow_headers=["Authorization", "Content-Type", "X-API-Key", CSRF_HEADER],
     )
 
-    # Mount API routers under /api prefix
-    app.include_router(overview_router, prefix="/api")
-    app.include_router(discovery_router, prefix="/api")
-    app.include_router(tokens_router, prefix="/api")
-    app.include_router(agents_router, prefix="/api")
-    app.include_router(decisions_router, prefix="/api")
-    app.include_router(trading_router, prefix="/api")
-    app.include_router(research_router, prefix="/api")
-    app.include_router(health_router, prefix="/api")
-    app.include_router(controls_router, prefix="/api")
-    app.include_router(stream_router, prefix="/api")
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.get("/api/alive")
+    async def alive() -> dict:
+        return {"alive": True}
+
+    # Sign-in is public; everything else is the owner's alone.
+    app.include_router(auth_router, prefix="/api")
+    owner_only = [Depends(verify_operator_access)]
+    for router in (
+        overview_router,
+        discovery_router,
+        tokens_router,
+        agents_router,
+        decisions_router,
+        trading_router,
+        research_router,
+        health_router,
+        controls_router,
+        stream_router,
+    ):
+        app.include_router(router, prefix="/api", dependencies=owner_only)
 
     # Serve the built dashboard (frontend/dist) from the same origin when it exists.
     dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -95,7 +117,6 @@ def create_app() -> FastAPI:
                 "name": "Meco Intelligence API",
                 "status": "operational",
                 "version": "1.0.0",
-                "docs_url": "/docs",
                 "dashboard": "not built (run `npm ci && npm run build` in frontend/)",
             }
 
