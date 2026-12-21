@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     enable_pipeline: bool = True
     enable_paper_trading: bool = True
     paper_starting_capital_usd: float = 10000.0
+    # Before entering, require that the token can be bought and sold back through Jupiter.
+    jupiter_api_key: str | None = None
+    enable_sell_check: bool = True
+    sell_check_probe_sol: float = 0.05
+    max_round_trip_loss_pct: float = 15.0
     pipeline_decision_interval: float = 10.0
     pipeline_monitor_interval: float = 15.0
     pipeline_batch_size: int = 5

@@ -24,8 +24,10 @@ from app.discovery.models import NormalizedDiscoveryEvent
 from app.discovery.pumpportal import PumpPortalDiscoveryAdapter
 from app.discovery.solana_rpc import SolanaRpcDiscoveryAdapter
 from app.intelligence.orchestrator import TokenIntelligenceOrchestrator
+from app.market.jupiter import JupiterClient
 from app.market.observer import recover_pending_observations
 from app.security.redaction import setup_secure_logging
+from app.trading.route_check import RoundTripCheck
 
 logging.basicConfig(
     format="[%(levelname)s %(asctime)s] %(name)s: %(message)s",
@@ -158,6 +160,15 @@ async def run_supervisor(
                     batch_size=settings.pipeline_batch_size,
                     max_token_age_seconds=settings.pipeline_max_token_age_seconds,
                     enable_trading=settings.enable_paper_trading,
+                ),
+                route_check=(
+                    RoundTripCheck(
+                        JupiterClient(settings.jupiter_api_key),
+                        probe_sol=settings.sell_check_probe_sol,
+                        max_loss_pct=settings.max_round_trip_loss_pct,
+                    )
+                    if settings.enable_sell_check
+                    else None
                 ),
             )
             system_state.pipeline = pipeline

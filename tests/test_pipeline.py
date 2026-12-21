@@ -26,6 +26,7 @@ from app.market.dexscreener import MarketPair
 from app.pipeline.service import PipelineConfig, TradingPipeline
 from app.trading.engine import PaperTradingEngine
 from app.trading.models import ExitConditions, PositionStatus
+from app.trading.route_check import RouteVerdict
 
 
 def make_pair(mint, price=0.004, liq=80000.0, vol5=40000.0, buys=120, sells=30, ch5=18.0):
@@ -269,6 +270,21 @@ async def test_no_entry_when_fresh_quote_unavailable(enriched_token):
     pipe, _ = make_pipeline(mint, pairs)
     await pipe.run_decision_cycle([mint])
     assert pipe.engine.position_manager.all_active_positions() == []
+
+
+async def test_no_entry_when_token_cannot_be_sold(enriched_token):
+    _, mint = enriched_token
+    pipe, _calls = make_pipeline(mint, [make_pair(mint)])
+    checked = []
+
+    async def cannot_sell(m):
+        checked.append(m)
+        return RouteVerdict(False, "no route to sell")
+
+    pipe.route_check = cannot_sell
+    await pipe.run_decision_cycle(only_mints=[mint])
+    assert checked == [mint]
+    assert not pipe.engine.position_manager.all_active_positions()
 
 
 async def test_enrichment_pause_halts_decisions(enriched_token):

@@ -41,10 +41,12 @@ from app.market.snapshot import select_primary_pair
 from app.trading.engine import PaperTradingEngine
 from app.trading.models import PaperOrder, PaperPosition, ProposalStatus
 from app.trading.persistence import PersistenceManager
+from app.trading.route_check import RouteVerdict
 
 logger = logging.getLogger("meco.pipeline")
 
 PairsFetcher = Callable[[str], Awaitable[list[MarketPair]]]
+RouteCheck = Callable[[str], Awaitable[RouteVerdict]]
 
 # Lifecycle states in which a token has a live pool worth deciding on.
 _DECIDABLE_STATES = (
@@ -108,6 +110,7 @@ class TradingPipeline:
         agent_orchestrator: AgentOrchestrator | None = None,
         pairs_fetcher: PairsFetcher = get_token_pairs,
         config: PipelineConfig | None = None,
+        route_check: RouteCheck | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.engine = engine
@@ -115,6 +118,7 @@ class TradingPipeline:
         self.decision_engine = decision_engine or DecisionEngine()
         self.agents = agent_orchestrator or AgentOrchestrator()
         self.fetch_pairs = pairs_fetcher
+        self.route_check = route_check
         self.config = config or PipelineConfig()
         self.stats = PipelineStats()
         self._tasks: list[asyncio.Task] = []
@@ -369,6 +373,12 @@ class TradingPipeline:
         if primary is None or not price or price <= 0 or not liquidity or liquidity <= 0:
             self._log("WARNING", f"Skipped entry on {mint[:10]}…: no tradable pool at execution time")
             return []
+
+        if self.route_check is not None:
+            verdict = await self.route_check(mint)
+            if not verdict.ok:
+                self._log("WARNING", f"Skipped entry on {mint[:10]}…: {verdict.reason}")
+                return []
 
         opened: list[PaperPosition] = []
         now = datetime.now(timezone.utc)
