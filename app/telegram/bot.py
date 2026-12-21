@@ -8,35 +8,16 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-import httpx
-
 from app.api.state import MecoSystemState
 from app.control.store import save_controls
 from app.control.telegram_settings import BotLink, load_bot_link, redeem_link_code
+from app.telegram.api import call_api
 from app.telegram.ingest import ingest_message
 
 logger = logging.getLogger("meco.telegram.bot")
 
-API = "https://api.telegram.org"
 # After downtime Telegram redelivers old messages; calls this old are not worth acting on.
 MAX_CALL_AGE = timedelta(minutes=5)
-
-
-async def call_api(token: str, method: str, transport=None, **params):
-    """One Bot API call. Errors never carry the URL, because the URL holds the token."""
-    try:
-        async with httpx.AsyncClient(timeout=40, transport=transport) as client:
-            reply = await client.post(f"{API}/bot{token}/{method}", json=params)
-        body = reply.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise TelegramError(type(exc).__name__) from None
-    if not body.get("ok"):
-        raise TelegramError(str(body.get("description", reply.status_code)))
-    return body["result"]
-
-
-class TelegramError(Exception):
-    pass
 
 
 class TelegramBot:

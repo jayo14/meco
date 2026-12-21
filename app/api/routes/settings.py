@@ -21,7 +21,7 @@ from app.control.telegram_settings import (
 )
 from app.database.session import get_db
 from app.security.auth import server_secret
-from app.telegram.bot import TelegramError, call_api
+from app.telegram.api import TelegramError, call_api
 
 router = APIRouter(prefix="/settings", tags=["Settings"])
 
