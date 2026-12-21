@@ -28,6 +28,7 @@ from app.intelligence.orchestrator import TokenIntelligenceOrchestrator
 from app.market.jupiter import JupiterClient
 from app.market.observer import recover_pending_observations
 from app.security.redaction import setup_secure_logging
+from app.telegram.bot import TelegramBot
 from app.trading.route_check import RoundTripCheck
 
 logging.basicConfig(
@@ -70,6 +71,7 @@ async def run_supervisor(
     pipeline: TradingPipeline | None = None
     server_task: asyncio.Task | None = None
     sweep_task: asyncio.Task | None = None
+    bot_task: asyncio.Task | None = None
     api_server: uvicorn.Server | None = None
 
     stop_event = asyncio.Event()
@@ -174,6 +176,12 @@ async def run_supervisor(
                 ),
             )
             system_state.pipeline = pipeline
+            secret = (settings.api_auth_token or "").strip()
+            if secret:
+                # Idles until a bot token is saved in the web client.
+                bot = TelegramBot(system_state, SessionLocal, secret)
+                pipeline.notify = bot.notify
+                bot_task = asyncio.create_task(bot.run())
             await pipeline.start()
 
         # The API always reports persisted ledger state, even when the pipeline itself is not running.
@@ -220,6 +228,8 @@ async def run_supervisor(
             logger.info("API server stopped.")
         if sweep_task:
             sweep_task.cancel()
+        if bot_task:
+            bot_task.cancel()
         if pipeline:
             await pipeline.stop()
         if discovery_engine:

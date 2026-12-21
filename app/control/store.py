@@ -9,6 +9,7 @@ CONTROLS = "controls"
 OWNER = "owner"
 LIMITS = "limits"
 LLM = "llm"
+TELEGRAM = "telegram"
 
 
 async def load_state(session: AsyncSession, key: str) -> dict[str, Any] | None:

@@ -132,6 +132,7 @@ class TradingPipeline:
         )
         self.reviewer = reviewer
         self._reviews: set[asyncio.Task] = set()
+        self.notify: Callable[[str], None] = lambda _text: None  # trade reports (Telegram)
         self._ruled_at_entry: set[str] = set()  # decision ids
         self.fetch_pairs = pairs_fetcher
         self.route_check = route_check
@@ -516,6 +517,8 @@ class TradingPipeline:
                 )
         if opened:
             await self.snapshot_portfolio()
+        for position in opened:
+            self.notify(f"Practice BUY ${position.capital_committed} of {position.mint_address}")
         return opened
 
     # ------------------------------------------------------------------ monitoring
@@ -568,6 +571,7 @@ class TradingPipeline:
             for pos in by_id.values():
                 await PersistenceManager.save_position(session, pos)
             for order in orders:
+                self._report_sale(order)
                 await PersistenceManager.save_order(session, order)
         closed_now = [
             p for p in by_id.values() if p.position_id in before_open and p.status.value == "closed"
@@ -616,6 +620,12 @@ class TradingPipeline:
             return None
         return await self.evaluate_token(token.id, mint)
 
+    def _report_sale(self, order: PaperOrder) -> None:
+        reason = str((order.details or {}).get("reason", "exit")).replace("_", " ")
+        self.notify(
+            f"Practice SELL ({reason}) ${order.executed_size_usd} of {order.mint_address}"
+        )
+
     async def close_position_now(self, position_id: str) -> tuple[PaperPosition, PaperOrder] | None:
         """Operator manual exit."""
         return await self._sell(position_id, ExitReason.MANUAL_EXIT)
@@ -642,6 +652,7 @@ class TradingPipeline:
         if result is None:
             return None
         position, order = result
+        self._report_sale(order)
         async with self.session_factory() as session:
             await PersistenceManager.save_position(session, position)
             await PersistenceManager.save_order(session, order)

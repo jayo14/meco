@@ -43,6 +43,11 @@ REDACTION_PATTERNS = [
         re.compile(r"(https?://[^/\s]+/v[23]/)[A-Za-z0-9_\-]{16,}"),
         r"\1[REDACTED]",
     ),
+    # 9. Telegram bot tokens, which appear in Bot API URLs
+    (
+        re.compile(r"\d{5,}:[A-Za-z0-9_\-]{30,}"),
+        "[REDACTED_TELEGRAM_BOT_TOKEN]",
+    ),
     # 8. Solana Byte Array Private Key (e.g., [142, 23, ... 64 ints])
     (
         re.compile(r"\[(?:\s*\d{1,3}\s*,){60,}\s*\d{1,3}\s*\]"),

@@ -13,8 +13,15 @@ from app.control.llm_settings import (
     save_llm_settings,
 )
 from app.control.store import LLM, load_state
+from app.control.telegram_settings import (
+    BOT_TOKEN,
+    load_bot_link,
+    new_link_code,
+    save_bot_token,
+)
 from app.database.session import get_db
 from app.security.auth import server_secret
+from app.telegram.bot import TelegramError, call_api
 
 router = APIRouter(prefix="/settings", tags=["Settings"])
 
@@ -58,3 +65,39 @@ async def test_llm(db: AsyncSession = Depends(get_db)) -> list[dict]:
     if not client.enabled:
         raise HTTPException(status_code=409, detail="Save a provider and key first.")
     return await check_models(client)
+
+
+class BotUpdate(BaseModel):
+    token: str = Field(max_length=100)
+
+
+@router.get("/telegram")
+async def get_telegram(db: AsyncSession = Depends(get_db)) -> dict:
+    link = await load_bot_link(db, server_secret())
+    return {
+        "configured": link is not None,
+        "username": link.username if link else "",
+        "linked": bool(link and link.chat_id),
+    }
+
+
+@router.put("/telegram")
+async def update_telegram(body: BotUpdate, db: AsyncSession = Depends(get_db)) -> dict:
+    token = body.token.strip()
+    if not BOT_TOKEN.match(token):
+        raise HTTPException(status_code=422, detail="That does not look like a bot token.")
+    try:
+        bot = await call_api(token, "getMe")
+    except TelegramError as exc:
+        raise HTTPException(status_code=422, detail=f"Telegram refused it: {exc}") from exc
+    await save_bot_token(db, token, bot.get("username", ""), server_secret())
+    system_state.log_event("INFO", "Telegram bot saved.")
+    return await get_telegram(db)
+
+
+@router.post("/telegram/link-code")
+async def telegram_link_code(db: AsyncSession = Depends(get_db)) -> dict:
+    code = await new_link_code(db)
+    if code is None:
+        raise HTTPException(status_code=409, detail="Save the bot token first.")
+    return {"command": f"/link {code}"}
