@@ -11,9 +11,12 @@ Consequential actions require `confirmation: true`.
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import OperatorControlCommand
 from app.api.state import system_state
+from app.control.store import save_controls
+from app.database.session import get_db
 from app.security.auth import verify_operator_access
 
 router = APIRouter(prefix="/controls", tags=["Operator Controls"])
@@ -41,7 +44,13 @@ async def get_control_state():
 
 
 @router.post("/execute", dependencies=[Depends(verify_operator_access)])
-async def execute_operator_command(cmd: OperatorControlCommand):
+async def execute_operator_command(cmd: OperatorControlCommand, db: AsyncSession = Depends(get_db)):
+    result = await _apply_command(cmd)
+    await save_controls(db, system_state.export_controls())
+    return result
+
+
+async def _apply_command(cmd: OperatorControlCommand) -> dict:
     action = cmd.action.lower()
     now = datetime.now(timezone.utc)
     engine = system_state.paper_engine

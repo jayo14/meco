@@ -2,6 +2,7 @@
 FastAPI Application Entrypoint for Meco Dashboard & Control Centre (Phase 8/9).
 Production-hardened with secure logging, CORS validation, and operator authentication.
 """
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -19,8 +20,20 @@ from app.api.routes.research import router as research_router
 from app.api.routes.stream import router as stream_router
 from app.api.routes.tokens import router as tokens_router
 from app.api.routes.trading import router as trading_router
+from app.api.state import system_state
 from app.config.settings import get_settings
+from app.control.store import load_controls
+from app.database.session import SessionLocal
 from app.security.redaction import setup_secure_logging
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    async with SessionLocal() as session:
+        controls = await load_controls(session)
+    if controls:
+        system_state.apply_controls(controls)
+    yield
 
 
 def create_app() -> FastAPI:
@@ -29,6 +42,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
 
     app = FastAPI(
+        lifespan=_lifespan,
         title="Meco Intelligence Dashboard & Control Centre API",
         version="1.0.0",
         description="Comprehensive real-time monitoring and control gateway for Meco intelligence and paper trading operations.",

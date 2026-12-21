@@ -1545,3 +1545,10 @@ PaperPositionDB = PaperPositionRecord
 
 
 
+
+
+class OperatorStateRecord(Base):
+    __tablename__ = "operator_state"
+
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, nullable=False)

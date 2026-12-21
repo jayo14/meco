@@ -51,6 +51,25 @@ class MecoSystemState:
 
         self.recent_system_logs: list[dict[str, Any]] = []
 
+    _PAUSE_FLAGS = ("is_discovery_paused", "is_enrichment_paused", "is_paper_trading_paused")
+
+    def export_controls(self) -> dict[str, Any]:
+        gateway = self.paper_engine.risk_gateway
+        return {
+            **{flag: getattr(self, flag) for flag in self._PAUSE_FLAGS},
+            "emergency_stop": gateway.is_emergency_stop_active,
+            "strategies": dict(self.active_strategies),
+        }
+
+    def apply_controls(self, controls: dict[str, Any]) -> None:
+        for flag in self._PAUSE_FLAGS:
+            setattr(self, flag, bool(controls.get(flag, False)))
+        for strategy_id, enabled in controls.get("strategies", {}).items():
+            if strategy_id in self.active_strategies:
+                self.active_strategies[strategy_id] = bool(enabled)
+        if controls.get("emergency_stop"):
+            self.paper_engine.trigger_emergency_stop("Emergency stop restored after restart.")
+
     def log_event(self, level: str, message: str, context: dict[str, Any] | None = None) -> None:
         record = {
             "timestamp": datetime.now(timezone.utc).isoformat(),

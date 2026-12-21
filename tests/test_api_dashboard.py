@@ -13,10 +13,12 @@ import pytest_asyncio
 from sqlalchemy import delete, select
 
 from app.api.app import app
-from app.api.state import system_state
+from app.api.state import MecoSystemState, system_state
 from app.config.settings import get_settings
+from app.control.store import load_controls
 from app.database.models import (
     AgentInvestigationResult,
+    OperatorStateRecord,
     PaperPositionRecord,
     Token,
     TokenDecisionRecord,
@@ -41,6 +43,9 @@ async def api(monkeypatch):
     system_state.is_paper_trading_paused = False
     if system_state.paper_engine.risk_gateway.is_emergency_stop_active:
         system_state.paper_engine.reset_emergency_stop()
+    async with SessionLocal() as s:
+        await s.execute(delete(OperatorStateRecord))
+        await s.commit()
 
 
 @pytest_asyncio.fixture
@@ -215,6 +220,19 @@ async def test_emergency_stop_requires_confirmation_and_latches(api):
     assert ok.status_code == 200
     assert system_state.paper_engine.risk_gateway.is_emergency_stop_active
     assert (await api.get("/api/overview")).json()["system_status"] == "emergency_halt"
+
+
+async def test_emergency_stop_and_pauses_survive_a_restart(api):
+    await api.post("/api/controls/execute", json={"action": "pause_trading"})
+    await api.post("/api/controls/execute", json={"action": "emergency_stop", "confirmation": True})
+
+    restarted = MecoSystemState()
+    async with SessionLocal() as s:
+        restarted.apply_controls(await load_controls(s))
+
+    assert restarted.paper_engine.risk_gateway.is_emergency_stop_active
+    assert restarted.is_paper_trading_paused
+    assert not restarted.is_discovery_paused
 
 
 async def test_health_reports_real_state(api):

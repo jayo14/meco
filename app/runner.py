@@ -17,6 +17,7 @@ from typing import Any
 import uvicorn
 
 from app.config.settings import get_settings
+from app.control.store import load_controls
 from app.database.session import SessionLocal
 from app.discovery.engine import DiscoveryEngine
 from app.discovery.models import NormalizedDiscoveryEvent
@@ -76,6 +77,12 @@ async def run_supervisor(
             loop.add_signal_handler(sig, handle_signal)
         except NotImplementedError:
             pass
+
+    # Restore stop/pause flags before anything can trade. A failure here aborts startup.
+    async with SessionLocal() as session:
+        controls = await load_controls(session)
+    if controls:
+        system_state.apply_controls(controls)
 
     try:
         # 2. Discovery + enrichment

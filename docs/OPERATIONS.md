@@ -239,13 +239,13 @@ The on-chain enrichment client implements adaptive exponential backoff with jitt
 In the event of an anomalous market cascade or unexpected behavior, trigger the emergency stop:
 ```bash
 # Via API using configured API_AUTH_TOKEN:
-curl -X POST http://localhost:8000/api/controls/emergency-stop \
+curl -X POST http://localhost:8000/api/controls/execute \
   -H "Authorization: Bearer <API_AUTH_TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"reason": "Extreme market volatility spike", "cancel_proposals": true}'
+  -d '{"action": "emergency_stop", "confirmation": true, "operator_notes": "Volatility spike"}'
 ```
 This action:
 1. Immediately halts all trade proposal evaluation.
-2. Rejects pending proposals.
-3. Closes all open paper positions under `emergency_stop` rationale.
-4. Latches the system until explicitly reset via `/api/controls/reset-emergency-stop`.
+2. Rejects new proposals at the risk gateway.
+3. Keeps managing open positions, so exits still run.
+4. Latches the system until reset with the `reset_emergency_stop` action, including across restarts.
