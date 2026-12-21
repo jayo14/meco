@@ -121,6 +121,8 @@ async def build_decision_input_from_db(
             "is_mutable": sec.is_mutable,
             "transfer_fee_bps": sec.transfer_fee_basis_points or 0,
             "lp_burned_percentage": 100.0 if sec.is_lp_burned_or_locked else 0.0,
+            "permanent_delegate": sec.permanent_delegate,
+            "blocking_extensions": (sec.raw_onchain_data or {}).get("blocking_extensions", []),
             "is_honeypot": False,
             "honeypot_risk": False,
         }
