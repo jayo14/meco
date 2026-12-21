@@ -17,14 +17,6 @@ logger = logging.getLogger("meco.agents.llm.providers")
 T = TypeVar("T", bound=BaseModel)
 
 
-def _redact_key(key: str | None) -> str:
-    if not key:
-        return "[NONE]"
-    if len(key) <= 8:
-        return "***"
-    return f"{key[:4]}...{key[-4:]}"
-
-
 class BaseLLMProvider(ABC):
     def __init__(self, config: LLMConfig) -> None:
         self.config = config
@@ -39,6 +31,22 @@ class BaseLLMProvider(ABC):
         model_override: str | None = None,
     ) -> LLMResponse[T]:
         pass
+
+
+class DisabledLLMProvider(BaseLLMProvider):
+    """Used when no model is configured: agents fall back to their deterministic checks."""
+
+    async def generate_structured(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        response_schema: type[T],
+        prompt_version: str,
+        model_override: str | None = None,
+    ) -> LLMResponse[T]:
+        return LLMResponse[T](
+            error="No LLM configured", provider="none", prompt_version=prompt_version
+        )
 
 
 class MockLLMProvider(BaseLLMProvider):
@@ -228,7 +236,7 @@ class OpenAILikeProvider(BaseLLMProvider):
             except Exception as exc:
                 last_error = exc
                 logger.warning(
-                    f"LLM request error ({type(exc).__name__}) with key {_redact_key(api_key)}, "
+                    f"LLM request error ({type(exc).__name__}), "
                     f"attempt {retries + 1}/{self.config.max_retries + 1}: {exc}"
                 )
                 if retries < self.config.max_retries:

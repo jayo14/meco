@@ -524,9 +524,9 @@ async def test_llm_provider_failure_graceful_degradation():
         prompt_version="test_v1",
     )
 
-    # Should have degraded to MockLLMProvider and returned parsed output with degradation note
-    assert resp.parsed is not None
-    assert "Degraded fallback" in (resp.error or "")
+    # A failed call reports the error and invents nothing
+    assert resp.parsed is None
+    assert resp.error
 
 
 # ==============================================================================

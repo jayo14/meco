@@ -18,7 +18,7 @@ class LLMUsage(BaseModel):
 class LLMConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    provider: str = Field(default_factory=lambda: os.getenv("MECO_LLM_PROVIDER", "mock"))
+    provider: str = Field(default_factory=lambda: os.getenv("MECO_LLM_PROVIDER") or "none")
     model: str = Field(default_factory=lambda: os.getenv("MECO_LLM_MODEL", "gpt-4o-mini"))
     api_key: str | None = Field(default_factory=lambda: os.getenv("MECO_LLM_API_KEY"))
     api_base: str | None = Field(default_factory=lambda: os.getenv("MECO_LLM_API_BASE"))
