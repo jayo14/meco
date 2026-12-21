@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     )
 
     solana_rpc_url: str = "https://api.mainnet-beta.solana.com"
+    # Comma-separated backup providers, tried in order when the main one fails.
+    solana_rpc_fallback_urls: str = ""
+    solana_rpc_rps: float = 8.0
     solana_ws_url: str | None = None
     pumpportal_ws_url: str = "wss://pumpportal.fun/api/data"
 
@@ -83,6 +86,11 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @property
+    def rpc_urls(self) -> list[str]:
+        urls = [self.solana_rpc_url, *self.solana_rpc_fallback_urls.split(",")]
+        return [u.strip() for u in urls if u.strip()]
 
     @property
     def resolved_solana_ws_url(self) -> str:

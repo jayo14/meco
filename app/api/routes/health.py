@@ -2,17 +2,16 @@
 import time
 from datetime import datetime, timezone
 
-import httpx
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import SystemHealthResponse
 from app.api.state import system_state
-from app.config.settings import get_settings
 from app.database.models import EnrichmentTask, Signal
 from app.database.session import get_db
 from app.security.redaction import redact_sensitive_string
+from app.solana.rpc import rpc_client
 
 router = APIRouter(prefix="/health", tags=["System Health"])
 
@@ -25,14 +24,11 @@ async def probe_rpc() -> dict:
     now = time.monotonic()
     if now - _rpc_cache["at"] < _RPC_TTL and _rpc_cache["at"] > 0:
         return _rpc_cache
-    url = get_settings().solana_rpc_url
     started = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.post(url, json={"jsonrpc": "2.0", "id": 1, "method": "getSlot"})
-            resp.raise_for_status()
-            ok = "result" in resp.json()
-            err = None if ok else "RPC returned no result"
+        async with rpc_client() as client:
+            await client.get_slot()
+        ok, err = True, None
     except Exception as exc:  # noqa: BLE001
         # Exception text can contain the RPC URL and its API key.
         ok, err = False, type(exc).__name__

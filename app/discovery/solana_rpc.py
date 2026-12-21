@@ -18,6 +18,7 @@ from app.discovery.models import (
 from app.identity.registry import is_valid_solana_address
 from app.research.onchain import PUMP_PROGRAM_ID
 from app.solana.detector import parse_pump_instruction_logs
+from app.solana.rpc import rpc_client
 
 logger = logging.getLogger("meco.discovery.solana_rpc")
 
@@ -140,7 +141,7 @@ class SolanaRpcDiscoveryAdapter(BaseDiscoveryAdapter):
     ) -> None:
         settings = get_settings()
         url = ws_url or settings.resolved_solana_ws_url
-        self.rpc_http_url = rpc_http_url or settings.solana_rpc_url
+        self.rpc_http_url = rpc_http_url
         self.commitment = commitment
         self.program_id = program_id or PUMP_PROGRAM_ID
         self.heartbeat_interval = heartbeat_interval
@@ -173,7 +174,7 @@ class SolanaRpcDiscoveryAdapter(BaseDiscoveryAdapter):
         """Fallback: fetch transaction details via HTTP RPC to resolve mint."""
         try:
             sig = Signature.from_string(signature)
-            async with AsyncClient(self.rpc_http_url) as client:
+            async with (AsyncClient(self.rpc_http_url) if self.rpc_http_url else rpc_client()) as client:
                 tx_resp = await client.get_transaction(
                     sig,
                     encoding="jsonParsed",

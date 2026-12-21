@@ -6,8 +6,8 @@ from solana.rpc.async_api import AsyncClient
 from solders.pubkey import Pubkey
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config.settings import get_settings
 from app.database.models import Token, TokenHolderSnapshot
+from app.solana.rpc import rpc_client as open_rpc
 
 logger = logging.getLogger("meco.intelligence.holders")
 
@@ -94,11 +94,10 @@ async def capture_token_holder_snapshot(
     """
     entries = entries_override
     if entries is None:
-        settings = get_settings()
         if rpc_client is not None:
             entries = await fetch_token_largest_accounts(token.mint_address, rpc_client, token.total_supply)
         else:
-            async with AsyncClient(settings.solana_rpc_url) as client:
+            async with open_rpc() as client:
                 entries = await fetch_token_largest_accounts(token.mint_address, client, token.total_supply)
 
     # Calculate Top 10 and Top 20 concentration percentages (excluding obvious automated pool reserves)

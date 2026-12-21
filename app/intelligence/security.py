@@ -9,8 +9,8 @@ from solders.pubkey import Pubkey
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config.settings import get_settings
 from app.database.models import Token, TokenSecurityProfile
+from app.solana.rpc import rpc_client as open_rpc
 
 logger = logging.getLogger("meco.intelligence.security")
 
@@ -269,11 +269,10 @@ async def audit_token_security(
     sec = decoded_hint
 
     if sec is None:
-        settings = get_settings()
         if rpc_client is not None:
             sec = await inspect_token_security_onchain(token.mint_address, rpc_client)
         else:
-            async with AsyncClient(settings.solana_rpc_url) as client:
+            async with open_rpc() as client:
                 sec = await inspect_token_security_onchain(token.mint_address, client)
 
     if sec is None:

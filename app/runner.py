@@ -118,7 +118,6 @@ async def run_supervisor(
                 discovery_engine.register_adapter(
                     SolanaRpcDiscoveryAdapter(
                         ws_url=settings.resolved_solana_ws_url,
-                        rpc_http_url=settings.solana_rpc_url,
                         commitment="confirmed",
                         heartbeat_interval=settings.discovery_ws_heartbeat_interval,
                         reconnect_min_delay=settings.discovery_reconnect_min_delay,

@@ -3,10 +3,9 @@ import logging
 from dataclasses import dataclass
 from enum import Enum
 
-from solana.rpc.async_api import AsyncClient
 from solders.pubkey import Pubkey
 
-from app.config.settings import get_settings
+from app.solana.rpc import rpc_client
 
 logger = logging.getLogger("meco.solana")
 
@@ -36,8 +35,6 @@ async def get_mint_info(
     retries: int = 2,
 ) -> MintValidationResult:
 
-    settings = get_settings()
-
     # Address itself is malformed.
     try:
         pubkey = Pubkey.from_string(token_address)
@@ -48,7 +45,7 @@ async def get_mint_info(
 
     for attempt in range(retries + 1):
         try:
-            async with AsyncClient(settings.solana_rpc_url) as client:
+            async with rpc_client() as client:
                 response = await client.get_token_supply(pubkey)
 
             # RPC responded successfully, but this address is not
