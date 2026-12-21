@@ -381,3 +381,21 @@ async def test_ruling_already_in_blocks_the_entry(enriched_token):
     assert not pipe.engine.position_manager.all_active_positions()
     assert pipe.stats.positions_opened == 0
     assert [r.applied_to for r in await _review_records(mint)] == ["entry"]
+
+
+async def test_owner_limits_trim_and_then_stop_entries(enriched_token):
+    _, mint = enriched_token
+    pipe, _calls = make_pipeline(mint, [make_pair(mint)])
+    pipe.engine.risk_gateway.config.max_position_size_usd = Decimal("40")
+    await pipe.run_decision_cycle(only_mints=[mint])
+    opened = pipe.engine.position_manager.all_active_positions()
+    assert opened and all(p.capital_committed <= Decimal("40") for p in opened)
+    assert pipe.engine.account.get_daily_spend() == sum(p.capital_committed for p in opened)
+
+
+async def test_daily_spend_limit_blocks_entries(enriched_token):
+    _, mint = enriched_token
+    pipe, _calls = make_pipeline(mint, [make_pair(mint)])
+    pipe.engine.risk_gateway.config.max_daily_spend_usd = Decimal("1")
+    await pipe.run_decision_cycle(only_mints=[mint])
+    assert not pipe.engine.position_manager.all_active_positions()

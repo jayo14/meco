@@ -320,5 +320,16 @@ class PersistenceManager:
         if daily != Decimal("0.00"):
             engine.account.daily_realised_pnl[today] = quantize_usd(daily)
 
+        # The daily spend limit must survive restarts too.
+        midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        spent_stmt = select(PaperProposalRecord.proposed_position_size_usd).where(
+            PaperProposalRecord.status == ProposalStatus.EXECUTED.value,
+            PaperProposalRecord.proposal_timestamp >= midnight,
+        )
+        sizes = list((await session.execute(spent_stmt)).scalars().all())
+        engine.account.daily_spend.clear()
+        if sizes:
+            engine.account.record_spend(sum((Decimal(str(v)) for v in sizes), Decimal("0")))
+
         logger.info(f"Restart recovery complete: restored {restored_count} active positions.")
         return restored_count

@@ -96,6 +96,11 @@ class PaperTradingEngine:
         )
 
         if proposal:
+            # Trim to the owner's limit, rather than letting the gateway refuse an oversized trade.
+            proposal.proposed_position_size_usd = min(
+                proposal.proposed_position_size_usd,
+                self.risk_gateway.config.max_position_size_usd,
+            )
             if proposal.status == ProposalStatus.PENDING:
                 self.active_proposals[proposal.proposal_id] = proposal
             else:
@@ -158,6 +163,7 @@ class PaperTradingEngine:
             pool_liquidity_usd=pool_liquidity_usd,
             estimated_price_impact_pct=est_price_impact,
             daily_loss_today_usd=daily_loss,
+            daily_spend_today_usd=self.account.get_daily_spend(as_of=eval_time),
             as_of=eval_time,
         )
 
@@ -204,6 +210,7 @@ class PaperTradingEngine:
             amount_committed=exec_res.executed_size_usd,
             fee=exec_res.total_fee_usd,
         )
+        self.account.record_spend(exec_res.executed_size_usd, as_of=eval_time)
 
         # 6. Initialize Position in Position Manager
         pos = self.position_manager.open_position(

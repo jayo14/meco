@@ -23,6 +23,7 @@ class RiskGatewayConfig(BaseModel):
     max_position_size_usd: Decimal = Field(default=Decimal("500.00"), description="Hard cap on single position size")
     max_total_exposure_pct: Decimal = Field(default=Decimal("50.0"), description="Max aggregate portfolio exposure %")
     max_concurrent_positions: int = Field(default=5, description="Max open positions allowed simultaneously")
+    max_daily_spend_usd: Decimal = Field(default=Decimal("2500.00"), description="Total entry size allowed per UTC day")
     max_daily_loss_usd: Decimal = Field(default=Decimal("800.00"), description="Daily realised loss circuit breaker")
     max_drawdown_pct: Decimal = Field(default=Decimal("20.0"), description="Max portfolio drawdown % before halting new entries")
     min_pool_liquidity_usd: Decimal = Field(default=Decimal("5000.00"), description="Minimum required pool liquidity in USD")
@@ -66,6 +67,7 @@ class PreTradeRiskGateway:
         estimated_price_impact_pct: Decimal,
         daily_loss_today_usd: Decimal = Decimal("0.00"),
         as_of: datetime | None = None,
+        daily_spend_today_usd: Decimal = Decimal("0.00"),
     ) -> RiskGatewayDecision:
         """
         Validate trade proposal against hard risk limits.
@@ -128,6 +130,13 @@ class PreTradeRiskGateway:
         if daily_loss_today_usd >= self.config.max_daily_loss_usd:
             rejections.append(
                 f"Daily loss limit breached: ${daily_loss_today_usd} >= ${self.config.max_daily_loss_usd}."
+            )
+
+        rule_evals["daily_spend_today_usd"] = str(daily_spend_today_usd)
+        if daily_spend_today_usd + size_usd > self.config.max_daily_spend_usd:
+            rejections.append(
+                f"Daily spend limit: ${daily_spend_today_usd} spent, ${size_usd} more exceeds "
+                f"${self.config.max_daily_spend_usd}."
             )
 
         # 9. Maximum Total Portfolio Exposure Check

@@ -16,6 +16,7 @@ from app.api.routes.controls import router as controls_router
 from app.api.routes.decisions import router as decisions_router
 from app.api.routes.discovery import router as discovery_router
 from app.api.routes.health import router as health_router
+from app.api.routes.limits import router as limits_router
 from app.api.routes.overview import router as overview_router
 from app.api.routes.research import router as research_router
 from app.api.routes.stream import router as stream_router
@@ -23,7 +24,6 @@ from app.api.routes.tokens import router as tokens_router
 from app.api.routes.trading import router as trading_router
 from app.api.state import system_state
 from app.config.settings import get_settings
-from app.control.store import load_controls
 from app.database.session import SessionLocal
 from app.security.auth import CSRF_HEADER, verify_operator_access
 from app.security.redaction import setup_secure_logging
@@ -32,9 +32,7 @@ from app.security.redaction import setup_secure_logging
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     async with SessionLocal() as session:
-        controls = await load_controls(session)
-    if controls:
-        system_state.apply_controls(controls)
+        await system_state.restore(session)
     yield
 
 
@@ -96,6 +94,7 @@ def create_app() -> FastAPI:
         research_router,
         health_router,
         controls_router,
+        limits_router,
         stream_router,
     ):
         app.include_router(router, prefix="/api", dependencies=owner_only)

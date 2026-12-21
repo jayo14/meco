@@ -10,7 +10,11 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.config.settings import get_settings
+from app.control.limits import Limits, apply_limits
+from app.control.store import LIMITS, load_controls, load_state
 from app.decision.engine import DecisionEngine
 from app.research.experimentation import ExperimentRegistry
 from app.research.promotion import ChampionChallengerGateway
@@ -69,6 +73,15 @@ class MecoSystemState:
                 self.active_strategies[strategy_id] = bool(enabled)
         if controls.get("emergency_stop"):
             self.paper_engine.trigger_emergency_stop("Emergency stop restored after restart.")
+
+    async def restore(self, session: AsyncSession) -> None:
+        """Re-apply the owner's saved flags and limits. Must run before anything can trade."""
+        controls = await load_controls(session)
+        if controls:
+            self.apply_controls(controls)
+        limits = await load_state(session, LIMITS)
+        if limits:
+            apply_limits(self.paper_engine.risk_gateway.config, Limits(**limits))
 
     def log_event(self, level: str, message: str, context: dict[str, Any] | None = None) -> None:
         record = {

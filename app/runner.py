@@ -19,7 +19,6 @@ import uvicorn
 from app.agents.llm.client import LLMClient
 from app.agents.review import TradeReviewer
 from app.config.settings import get_settings
-from app.control.store import load_controls
 from app.database.session import SessionLocal
 from app.discovery.engine import DiscoveryEngine
 from app.discovery.models import NormalizedDiscoveryEvent
@@ -86,11 +85,9 @@ async def run_supervisor(
         except NotImplementedError:
             pass
 
-    # Restore stop/pause flags before anything can trade. A failure here aborts startup.
+    # Restore stop/pause flags and limits before anything can trade. A failure aborts startup.
     async with SessionLocal() as session:
-        controls = await load_controls(session)
-    if controls:
-        system_state.apply_controls(controls)
+        await system_state.restore(session)
 
     try:
         # 2. Discovery + enrichment

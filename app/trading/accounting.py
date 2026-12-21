@@ -37,6 +37,7 @@ class PortfolioAccount:
         self.total_fees_paid: Decimal = Decimal("0.00")
         self.peak_equity: Decimal = self.starting_capital
         self.daily_realised_pnl: dict[str, Decimal] = {}  # YYYY-MM-DD -> pnl
+        self.daily_spend: dict[str, Decimal] = {}  # YYYY-MM-DD -> spent on entries
 
     def reserve_capital(self, amount: Decimal) -> bool:
         """
@@ -59,6 +60,14 @@ class PortfolioAccount:
         release_amount = min(self.reserved_capital, amount)
         self.reserved_capital = quantize_usd(self.reserved_capital - release_amount)
         self.available_capital = quantize_usd(self.available_capital + release_amount)
+
+    def record_spend(self, amount: Decimal, as_of: datetime | None = None) -> None:
+        day = (as_of or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+        self.daily_spend[day] = self.daily_spend.get(day, Decimal("0.00")) + quantize_usd(amount)
+
+    def get_daily_spend(self, as_of: datetime | None = None) -> Decimal:
+        day = (as_of or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+        return self.daily_spend.get(day, Decimal("0.00"))
 
     def commit_entry(self, amount_committed: Decimal, fee: Decimal) -> None:
         """
