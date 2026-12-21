@@ -13,6 +13,9 @@ Anything not listed under "Required" has a working default.
 | `JUPITER_API_KEY` | API key | Free: https://developers.jup.ag |
 
 ## AI models (optional: without them the rules decide alone)
+You can also enter the provider, models and key in the web app; that takes precedence.
+The Telegram group bot's token (from @BotFather) is entered there too, not in `.env`.
+
 | Variable | What to put | Where to get it |
 |----------|-------------|-----------------|
 | `MECO_LLM_PROVIDER` | `openai` (any OpenAI-compatible host) | - |

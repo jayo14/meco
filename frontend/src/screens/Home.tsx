@@ -2,7 +2,7 @@ import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
 import { Card } from "../components/ui";
-import { formatUsd } from "../lib/utils";
+import { formatMoney } from "../lib/utils";
 
 const Stat: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <div>
@@ -19,8 +19,8 @@ export const Home: React.FC = () => {
   return (
     <Card title="Am I up or down?">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <Stat label="Practice balance" value={formatUsd(data.portfolio_net_equity)} />
-        <Stat label="Profit after fees" value={formatUsd(profit)} />
+        <Stat label="Practice balance" value={formatMoney(data.portfolio_net_equity)} />
+        <Stat label="Profit after fees" value={formatMoney(profit)} />
         <Stat label="Open trades" value={String(data.open_paper_positions_count)} />
         <Stat label="Closed trades" value={String(data.closed_paper_positions_count)} />
       </div>

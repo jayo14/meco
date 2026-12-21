@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient, PaperPosition } from "../api/client";
 import { miko } from "../api/miko";
 import { Button, Card, Notice } from "../components/ui";
-import { cn, formatUsd, truncateMint } from "../lib/utils";
+import { cn, formatMoney, truncateMint } from "../lib/utils";
 
 const chartUrl = (mint: string) => `https://dexscreener.com/solana/${mint}`;
 
@@ -15,10 +15,10 @@ const Row: React.FC<{ trade: PaperPosition; onSell?: () => void }> = ({ trade, o
         {trade.token_symbol || truncateMint(trade.token_mint)}
       </a>
       <span className="text-muted">
-        {onSell ? `${formatUsd(trade.capital_committed)} in` : trade.exit_reason?.replace(/_/g, " ")}
+        {onSell ? `${formatMoney(trade.capital_committed)} in` : trade.exit_reason?.replace(/_/g, " ")}
       </span>
       <span className={cn("font-mono", result >= 0 ? "text-success" : "text-danger")}>
-        {formatUsd(result)}
+        {formatMoney(result)}
       </span>
       {onSell && <Button tone="quiet" onClick={onSell}>Sell</Button>}
     </li>

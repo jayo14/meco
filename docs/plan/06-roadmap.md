@@ -26,6 +26,11 @@ OpenAI-compatible provider is built; an Anthropic one waits until it is needed. 
 storage moves to Batch 4, with the settings screen. The daily limits count calls and tokens, not
 money, and reset on restart.
 
+**Batch 4 is done** (2026-12-21). Sign-in, setup, Home, Trades, Calls, Limits, Settings and the
+group bot, in practice mode. Limits are in US dollars until the trading wallet exists; Batch 5
+adds the SOL limits in the signer, and the wallet and Money screens. Still to do: an append-only
+audit log of logins and limit changes (with Batch 5).
+
 ## Honest expectation for Dec 31
 Autonomous **practice** trading with a usable web client is achievable. Live trading with tiny
 caps is possible but tight. Profit is not something the schedule can deliver: by Dec 31 there will

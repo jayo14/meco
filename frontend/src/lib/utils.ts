@@ -14,6 +14,10 @@ export function formatUsd(val: number | null | undefined, fallback: string = "--
   return `$${val.toFixed(2)}`;
 }
 
+/** Whole amounts of money, as people read them (formatUsd is for tiny token prices). */
+export const formatMoney = (val: number) =>
+  val.toLocaleString("en-US", { style: "currency", currency: "USD" });
+
 export function formatPct(val: number | null | undefined, fallback: string = "--"): string {
   if (val === null || val === undefined) return fallback;
   return `${val >= 0 ? "+" : ""}${val.toFixed(1)}%`;

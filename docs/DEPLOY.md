@@ -52,7 +52,19 @@ It listens on the server only. From your own computer:
 ```bash
 ssh -L 8000:127.0.0.1:8000 you@your-server
 ```
-Then open http://localhost:8000. Do not expose port 8000 to the internet.
+Then open http://localhost:8000 in a browser with the Phantom extension. Do not expose port 8000
+to the internet.
+
+The first time, Miko asks for the setup code (your `API_AUTH_TOKEN`) and makes that wallet the
+owner. It then walks you through your limits, AI key and Telegram group.
+
+- **Group bot:** create it in @BotFather and paste its token in the app. It reads calls, reports
+  trades, and takes `/status` and `/stop`. It cannot see other bots' messages; for bot-posted
+  channels use the reader in step 2, which is optional if the group bot covers your calls.
+- **Changed `API_AUTH_TOKEN`?** Everyone is signed out, and the AI key and bot token must be
+  entered again.
+- **Lost the owner wallet?** `docker compose exec db psql -U postgres -d meco -c
+  "delete from operator_state where key='owner'"`, then sign in again with the setup code.
 
 ## Updating
 ```bash
@@ -66,5 +78,5 @@ hits its daily limit, the rules alone decide.
 `curl -H "Authorization: Bearer $API_AUTH_TOKEN" http://127.0.0.1:8000/api/agents/reviews`
 
 ## Channel results
-`curl http://127.0.0.1:8000/api/research/sources` lists each channel's recorded 5 and 15 minute
+`curl -H "Authorization: Bearer $API_AUTH_TOKEN" http://127.0.0.1:8000/api/research/sources` lists each channel's recorded 5 and 15 minute
 returns. Treat a channel with fewer than 30 measured calls as unknown.
