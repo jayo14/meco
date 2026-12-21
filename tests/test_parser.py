@@ -49,3 +49,16 @@ def test_extract_token_signal():
     assert signal is not None
     assert signal.token_address == address
     assert signal.slippage == 15.0
+
+
+def test_ignores_transaction_signatures():
+    signature = "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW"
+
+    assert extract_token_address(f"tx: https://solscan.io/tx/{signature}") is None
+    assert extract_token_address(f"CA: {signature}") is None
+
+
+def test_extracts_address_from_a_url():
+    address = "B7yfFFkX4NtxtQwGdegi2DuaVssitc3FGpqF2pxUH1zM"
+
+    assert extract_token_address(f"https://dexscreener.com/solana/{address}?ref=1") == address

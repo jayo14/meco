@@ -2,9 +2,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
-SOLANA_ADDRESS_PATTERN = re.compile(
-    r"[1-9A-HJ-NP-Za-km-z]{32,44}"
-)
+# A whole alphanumeric run only, so a transaction signature never yields a fake address.
+_ADDRESS = r"(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])"
+
+SOLANA_ADDRESS_PATTERN = re.compile(_ADDRESS)
 
 CA_PATTERN = re.compile(
     r"(?:"
@@ -16,7 +17,7 @@ CA_PATTERN = re.compile(
     r")"
     r"\s*(?:\([^)]*\))?"
     r"\s*[:\-]?\s*"
-    r"([1-9A-HJ-NP-Za-km-z]{32,44})",
+    rf"({_ADDRESS})",
     re.IGNORECASE,
 )
 
