@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.state import system_state
 from app.database.models import PaperPositionRecord, PortfolioSnapshotRecord, Token
 from app.database.session import get_db
+from app.research.source_scores import score_sources
 
 router = APIRouter(prefix="/research", tags=["Research & Performance"])
 
@@ -179,3 +180,9 @@ async def get_performance_overview(db: AsyncSession = Depends(get_db)):
         "champion_challenger": champion,
         "as_of": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@router.get("/sources")
+async def get_source_scores(db: AsyncSession = Depends(get_db)) -> list[dict]:
+    """Per-channel results of the calls Meco has recorded in the last 30 days."""
+    return [score.to_dict() for score in await score_sources(db)]
