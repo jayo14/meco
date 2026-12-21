@@ -5,9 +5,9 @@ Holds the single in-process paper-trading engine and handles to the live subsyst
 engine, enrichment orchestrator, trading pipeline) that the runner attaches at startup. The API
 reads *real* state from these and from the database; nothing here is seeded or simulated.
 """
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
-import logging
 from typing import Any
 
 from app.config.settings import get_settings

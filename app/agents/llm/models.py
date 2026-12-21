@@ -1,6 +1,7 @@
-from datetime import datetime, timezone
 import os
-from typing import Any, Generic, TypeVar
+from datetime import datetime, timezone
+from typing import Generic, TypeVar
+
 from pydantic import BaseModel, ConfigDict, Field
 
 T = TypeVar("T")

@@ -43,7 +43,11 @@ async def run_supervisor(
     """Supervised runner for the Meco daemon: discovery -> enrichment -> agents -> decisions -> paper trading + API."""
     from app.api.app import app as fastapi_app
     from app.api.state import system_state
-    from app.pipeline.service import PipelineConfig, TradingPipeline, ensure_enrichment_scheduled
+    from app.pipeline.service import (
+        PipelineConfig,
+        TradingPipeline,
+        ensure_enrichment_scheduled,
+    )
 
     settings = get_settings()
     if run_pipeline is None:

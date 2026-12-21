@@ -1,10 +1,10 @@
-from abc import ABC, abstractmethod
 import asyncio
-from datetime import datetime, timezone
 import json
 import logging
 import re
 import time
+from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 from typing import Any, TypeVar
 
 import httpx
@@ -250,7 +250,7 @@ class OpenAILikeProvider(BaseLLMProvider):
         return LLMResponse[T](
             parsed=None,
             raw_text="",
-            error=f"{type(last_error).__name__}: {str(last_error)}",
+            error=f"{type(last_error).__name__}: {last_error!s}",
             model=model,
             provider=self.config.provider,
             prompt_version=prompt_version,

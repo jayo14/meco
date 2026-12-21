@@ -4,7 +4,6 @@ Evaluates binary, non-negotiable safety guardrails that immediately reject token
 regardless of high social hype or strong short-term price momentum.
 """
 from datetime import datetime, timezone
-from typing import Any
 
 from app.agents.base import EvidenceItem
 from app.decision.config import HardRiskRuleConfig

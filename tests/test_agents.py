@@ -1,37 +1,27 @@
 import asyncio
 from datetime import datetime, timezone
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
-import uuid
 
 import pytest
 
 from app.agents.base import (
     AgentConfig,
-    AgentFinding,
     AgentOutput,
     AgentStatus,
     BaseAgent,
-    EvidenceItem,
     FindingType,
-    HardRiskCondition,
     InvestigationContext,
     RetryPolicy,
-    SoftWarning,
 )
 from app.agents.llm import (
     LLMClient,
     LLMConfig,
-    RESEARCH_AGENT_PROMPT_V1,
-    RISK_AGENT_PROMPT_V1,
-    SanitizedContent,
     sanitize_untrusted_text,
     wrap_untrusted_data,
 )
 from app.agents.market_agent import (
     MarketAnalysisAgent,
     calculate_amm_price_impact,
-    calculate_snapshot_volatility,
 )
 from app.agents.models import TokenInvestigationRequest
 from app.agents.orchestrator import AgentOrchestrator
@@ -39,7 +29,6 @@ from app.agents.research_agent import ResearchAgent
 from app.agents.risk_agent import RiskAgent
 from app.agents.social_agent import SocialIntelligenceAgent
 from app.database.models import AgentInvestigationResult, Token, TokenInvestigation
-
 
 # ==============================================================================
 # In-Memory Async Session Mock for Agent Orchestration Testing

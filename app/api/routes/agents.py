@@ -2,7 +2,6 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -28,7 +27,7 @@ class InvestigateRequest(BaseModel):
 @router.get("/investigations", response_model=list[AgentInvestigationItem])
 async def list_agent_investigations(
     db: AsyncSession = Depends(get_db),
-    status: Optional[str] = Query(None, description="running, completed, partial, failed, ..."),
+    status: str | None = Query(None, description="running, completed, partial, failed, ..."),
     limit: int = Query(50, ge=1, le=100),
 ):
     stmt = (
@@ -93,7 +92,7 @@ async def trigger_investigation(payload: InvestigateRequest, db: AsyncSession = 
     async def _run() -> None:
         try:
             await pipeline.evaluate_token(token.id, token.mint_address)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.exception("On-demand investigation failed")
             system_state.log_event("ERROR", f"On-demand investigation of {token.mint_address[:10]}… failed: {exc}")
 

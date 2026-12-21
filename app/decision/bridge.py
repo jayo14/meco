@@ -2,20 +2,17 @@
 Intelligence Bridge: Reconstructs TokenDecisionInput from database models
 and connects AgentOrchestrator investigation results to the Decision Engine.
 """
-from datetime import datetime, timezone
 import logging
-from typing import Any
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.agents.base import (
     AgentFinding,
     AgentOutput,
     AgentStatus,
     EvidenceItem,
-    FindingType,
     HardRiskCondition,
     SoftWarning,
 )
