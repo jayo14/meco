@@ -29,6 +29,7 @@ from app.database.models import (
     TokenSecurityProfile,
 )
 from app.decision.models import TokenDecisionInput
+from app.intelligence.deployer import build_deployer_intelligence
 
 logger = logging.getLogger("meco.decision.bridge")
 
@@ -300,7 +301,9 @@ async def build_decision_input_from_db(
         lifecycle_state=token.lifecycle_state if token else "discovered",
         security_findings=sec_dict,
         holder_distribution=holder_dict,
-        deployer_intelligence=None,
+        deployer_intelligence=(
+            await build_deployer_intelligence(session, token, eval_time) if token else None
+        ),
         liquidity_pool=pool_dict,
         market_observations=observations,
         social_intelligence=social_dict,
