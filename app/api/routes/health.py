@@ -12,6 +12,7 @@ from app.api.state import system_state
 from app.config.settings import get_settings
 from app.database.models import EnrichmentTask, Signal
 from app.database.session import get_db
+from app.security.redaction import redact_sensitive_string
 
 router = APIRouter(prefix="/health", tags=["System Health"])
 
@@ -33,7 +34,8 @@ async def probe_rpc() -> dict:
             ok = "result" in resp.json()
             err = None if ok else "RPC returned no result"
     except Exception as exc:  # noqa: BLE001
-        ok, err = False, f"{type(exc).__name__}: {exc}"
+        # Exception text can contain the RPC URL and its API key.
+        ok, err = False, type(exc).__name__
     _rpc_cache.update(
         at=now, ok=ok, latency_ms=round((time.perf_counter() - started) * 1000.0, 1), error=err
     )
@@ -67,7 +69,7 @@ async def get_system_health(db: AsyncSession = Depends(get_db)):
                     "events_received": h.events_received,
                     "new_tokens": h.new_tokens_count,
                     "reconnects": h.reconnect_count,
-                    "last_error": h.last_error,
+                    "last_error": redact_sensitive_string(h.last_error) if h.last_error else None,
                 }
             )
     else:
@@ -104,7 +106,7 @@ async def get_system_health(db: AsyncSession = Depends(get_db)):
     if pipeline is not None and pipeline.stats.last_error:
         pipeline_errors.append(
             {"timestamp": pipeline.stats.last_error_at.isoformat(), "level": "ERROR",
-             "message": pipeline.stats.last_error}
+             "message": redact_sensitive_string(pipeline.stats.last_error)}
         )
 
     bad_sources = [s for s in sources if s["status"] in ("disconnected", "error", "not_running")]
