@@ -21,7 +21,7 @@ class HolderEntry:
     pct_of_supply: float
     is_known_pool_or_curve: bool = False
     confidence: float = 1.0
-    evidence: str = "on_chain_token_largest_accounts"
+    evidence: str = "rpc_token_largest_accounts_by_owner"
 
 
 async def fetch_token_largest_accounts(
@@ -30,53 +30,46 @@ async def fetch_token_largest_accounts(
     total_supply: int | None = None,
 ) -> list[HolderEntry]:
     """
-    Query Solana RPC for the top token accounts via getTokenLargestAccounts.
-    Calculates percentage of supply held by each top holder.
+    The largest holders of a mint, one entry per owning wallet, largest first.
+
+    RPC returns token accounts, so their owners are looked up. An owner that is not on the ed25519
+    curve is a program address (bonding curve, AMM vault, locker), not a person's wallet.
+    Returns [] when anything cannot be read: unknown is better than wrong.
     """
     try:
-        pubkey = Pubkey.from_string(mint_address)
-        resp = await rpc_client.get_token_largest_accounts(pubkey)
-        if resp.value is None:
+        mint = Pubkey.from_string(mint_address)
+        largest = (await rpc_client.get_token_largest_accounts(mint)).value
+        if not largest:
             return []
+        supply = total_supply or int((await rpc_client.get_token_supply(mint)).value.amount)
+        if supply <= 0:
+            return []
+        accounts = (await rpc_client.get_multiple_accounts([a.address for a in largest])).value
 
-        entries: list[HolderEntry] = []
-        supply = total_supply if total_supply and total_supply > 0 else None
+        amounts: dict[Pubkey, int] = {}
+        for balance, account in zip(largest, accounts, strict=True):
+            if account is None:
+                continue
+            # SPL token account layout: mint (32 bytes), then owner (32 bytes).
+            owner = Pubkey.from_bytes(bytes(account.data)[32:64])
+            amounts[owner] = amounts.get(owner, 0) + int(balance.amount.amount)
 
-        # If supply not passed in, sum largest accounts as lower bound
-        if supply is None:
-            raw_sum = sum(int(getattr(acc, "amount", 0)) for acc in resp.value)
-            supply = max(1, raw_sum)
-
-        for acc in resp.value:
-            acc_address = str(acc.address)
-            amount = int(acc.amount)
-            decimals = acc.decimals
-            ui_amount = float(acc.ui_amount) if acc.ui_amount is not None else float(amount / (10 ** decimals))
-            pct = min(100.0, (amount / supply) * 100.0)
-
-            # Heuristic check for common curve / pool addresses
-            is_pool = False
-            if "pump" in acc_address.lower() or "raydium" in acc_address.lower():
-                is_pool = True
-
-            entries.append(
-                HolderEntry(
-                    address=acc_address,
-                    amount=amount,
-                    decimals=decimals,
-                    ui_amount=ui_amount,
-                    pct_of_supply=round(pct, 2),
-                    is_known_pool_or_curve=is_pool,
-                    confidence=1.0,
-                    evidence=f"RPC getTokenLargestAccounts for mint {mint_address}",
-                )
+        decimals = largest[0].amount.decimals
+        entries = [
+            HolderEntry(
+                address=str(owner),
+                amount=amount,
+                decimals=decimals,
+                ui_amount=amount / 10**decimals,
+                pct_of_supply=round(min(100.0, amount / supply * 100.0), 2),
+                is_known_pool_or_curve=not owner.is_on_curve(),
             )
-
-        # Sort descending by balance
+            for owner, amount in amounts.items()
+        ]
         entries.sort(key=lambda h: h.amount, reverse=True)
         return entries
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Failed fetching largest accounts for %s: %s", mint_address, exc)
+        logger.warning("Failed fetching largest accounts for %s: %s", mint_address, type(exc).__name__)
         return []
 
 
@@ -100,20 +93,15 @@ async def capture_token_holder_snapshot(
             async with open_rpc() as client:
                 entries = await fetch_token_largest_accounts(token.mint_address, client, token.total_supply)
 
-    # Calculate Top 10 and Top 20 concentration percentages (excluding obvious automated pool reserves)
-    top10_entries = entries[:10]
-    top20_entries = entries[:20]
+    # Concentration counts wallets only: pool and curve reserves are not anyone's holding.
+    wallets = [h for h in entries if not h.is_known_pool_or_curve]
+    top10_pct = round(sum(h.pct_of_supply for h in wallets[:10]), 2) if entries else None
+    top20_pct = round(sum(h.pct_of_supply for h in wallets[:20]), 2) if entries else None
 
-    top10_pct = round(sum(h.pct_of_supply for h in top10_entries), 2) if top10_entries else None
-    top20_pct = round(sum(h.pct_of_supply for h in top20_entries), 2) if top20_entries else None
-
-    # Check if deployer holding is in largest accounts
-    deployer_pct = None
-    if deployer_address:
-        for h in entries:
-            if h.address == deployer_address:
-                deployer_pct = h.pct_of_supply
-                break
+    deployer_address = deployer_address or token.deployer_address
+    deployer_pct = next(
+        (h.pct_of_supply for h in entries if h.address == deployer_address), None
+    )
 
     now = datetime.now(timezone.utc)
     serialized_holders = [
@@ -133,7 +121,7 @@ async def capture_token_holder_snapshot(
     snapshot = TokenHolderSnapshot(
         token_id=token.id,
         mint_address=token.mint_address,
-        total_holders_count=len(entries) if entries else None,
+        total_holders_count=len(wallets) if entries else None,
         top10_concentration_pct=top10_pct,
         top20_concentration_pct=top20_pct,
         deployer_address=deployer_address,

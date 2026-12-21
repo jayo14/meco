@@ -242,6 +242,8 @@ class Token(Base):
     decimals: Mapped[int | None] = mapped_column(Integer)
     total_supply: Mapped[int | None] = mapped_column(BigInteger)
 
+    deployer_address: Mapped[str | None] = mapped_column(String(64), index=True)
+
     first_discovered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         index=True,

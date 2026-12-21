@@ -420,8 +420,8 @@ async def test_capture_token_holder_snapshot_concentration():
         )
 
     assert snap is not None
-    assert snap.total_holders_count == 4
-    assert snap.top10_concentration_pct == pytest.approx(78.0)
+    assert snap.total_holders_count == 3  # the curve reserve is not a holder
+    assert snap.top10_concentration_pct == pytest.approx(28.0)
     assert snap.deployer_address == deployer
     assert snap.deployer_holding_pct == 15.0
     assert len(snap.top_holders) == 4

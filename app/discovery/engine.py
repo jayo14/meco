@@ -119,6 +119,11 @@ class DiscoveryEngine:
                     metadata_uri=event.metadata_uri,
                 )
 
+                # The wallet that signed the create transaction is the token's deployer.
+                meta = event.source_metadata or {}
+                if meta.get("tx_type") == "create" and not token.deployer_address:
+                    token.deployer_address = meta.get("trader_public_key")
+
                 # Persist raw event
                 await TokenRegistry.record_discovery_event(
                     session,
