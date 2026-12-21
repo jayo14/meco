@@ -221,6 +221,7 @@ async def test_repeated_missing_pool_writes_position_off(enriched_token):
         return []
 
     pipe.fetch_pairs = empty
+    pipe.config.dead_pool_ticks = 3
     assert await pipe.run_monitor_cycle() == [] and await pipe.run_monitor_cycle() == []  # 2 strikes: still open
     orders = await pipe.run_monitor_cycle()  # 3rd: rug
     assert len(orders) == 1 and orders[0].executed_size_usd == 0

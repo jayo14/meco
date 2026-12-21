@@ -58,7 +58,7 @@ _DECIDABLE_STATES = (
 @dataclass
 class PipelineConfig:
     decision_interval: float = 10.0
-    monitor_interval: float = 15.0
+    monitor_interval: float = 2.0
     snapshot_interval: float = 300.0
     batch_size: int = 5
     max_token_age_seconds: int = 6 * 3600
@@ -66,7 +66,7 @@ class PipelineConfig:
     # Refresh the stored market snapshot if it is older than this before deciding.
     snapshot_max_age_seconds: float = 45.0
     # Consecutive "this token has no pool at all" answers before a position is written off.
-    dead_pool_ticks: int = 3
+    dead_pool_ticks: int = 20  # about 40s at the default monitor interval
     enable_trading: bool = True
     strategies: tuple[str, ...] = ("momentum_breakout", "liquidity_surge")
 
@@ -431,12 +431,14 @@ class TradingPipeline:
         mint_set = sorted({p.mint_address for p in positions})
         prices: dict[str, Decimal] = {}
         liquidities: dict[str, Decimal] = {}
-        for mint in mint_set:
-            try:
-                pairs = await self.fetch_pairs(mint)
-            except Exception as exc:  # noqa: BLE001
+        # Concurrently, so one slow answer does not delay every other position's exit.
+        results = await asyncio.gather(
+            *(self.fetch_pairs(mint) for mint in mint_set), return_exceptions=True
+        )
+        for mint, pairs in zip(mint_set, results, strict=True):
+            if isinstance(pairs, BaseException):
                 # Transient failure: keep last mark, do NOT treat as a rug.
-                logger.warning("Monitor fetch failed for %s: %s", mint, exc)
+                logger.warning("Monitor fetch failed for %s: %s", mint, pairs)
                 continue
             primary = select_primary_pair(pairs)
             price = _to_decimal(primary.price_usd) if primary else None

@@ -3,9 +3,13 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.util.rate_limit import RateLimiter
+
 logger = logging.getLogger("meco.market.dexscreener")
 
 DEXSCREENER_BASE_URL = "https://api.dexscreener.com"
+# The pair endpoints allow 300 requests a minute.
+_limiter = RateLimiter(4.5)
 
 
 @dataclass(frozen=True)
@@ -55,6 +59,7 @@ async def get_token_pairs(token_address: str) -> list[MarketPair]:
         f"/token-pairs/v1/solana/{token_address}"
     )
 
+    await _limiter.wait()
     async with httpx.AsyncClient(timeout=10.0) as client:
         response = await client.get(url)
         response.raise_for_status()

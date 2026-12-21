@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     sell_check_probe_sol: float = 0.05
     max_round_trip_loss_pct: float = 15.0
     pipeline_decision_interval: float = 10.0
-    pipeline_monitor_interval: float = 15.0
+    pipeline_monitor_interval: float = 2.0
     pipeline_batch_size: int = 5
     pipeline_max_token_age_seconds: int = 6 * 3600
 
