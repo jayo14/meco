@@ -1,8 +1,13 @@
+# ruff: noqa: F811 -- pytest fixtures imported from test_pipeline
 """The pipeline with a venue: same rules and ledger as practice, real fills."""
 from decimal import Decimal
 
 from sqlalchemy import select
-from test_pipeline import enriched_token, make_pair, make_pipeline  # noqa: F401 (fixture)
+from test_pipeline import (  # noqa: F401 (fixture)
+    enriched_token,
+    make_pair,
+    make_pipeline,
+)
 
 from app.database.models import PaperProposalRecord
 from app.database.session import SessionLocal
@@ -15,7 +20,7 @@ class Venue:
         self.fills, self.unknown = fills, unknown
         self.held: dict[str, int] = {}
         self.buys = 0
-        self.max_buy = Decimal("1000")
+        self.max_buy = Decimal(1000)
         self.sells: list[tuple[str, Decimal]] = []
 
     async def wallet_usd(self):
@@ -31,7 +36,7 @@ class Venue:
         return self.held[mint], 6
 
     def _result(self, side, value, quantity):
-        price = value / quantity if quantity else Decimal("0")
+        price = value / quantity if quantity else Decimal(0)
         return ExecutionResult(
             success=True, side=side, requested_size_usd=value, executed_size_usd=value,
             executed_quantity=quantity, requested_price=price, executed_price=price,
@@ -39,8 +44,8 @@ class Venue:
 
     def _failure(self, side):
         return ExecutionResult(
-            success=False, side=side, requested_size_usd=Decimal("0"),
-            requested_price=Decimal("0"), failure_reason="no", outcome_unknown=self.unknown,
+            success=False, side=side, requested_size_usd=Decimal(0),
+            requested_price=Decimal(0), failure_reason="no", outcome_unknown=self.unknown,
         )
 
     async def buy(self, mint, size_usd):
@@ -97,7 +102,7 @@ async def test_a_real_entry_and_exit_go_through_the_venue_and_the_ledger(enriche
     assert (await _proposal(mint)).live
 
     await pipe.close_position_now(position.position_id)
-    assert venue.sells == [(mint, Decimal("1"))] and not _positions(pipe, mint)
+    assert venue.sells == [(mint, Decimal(1))] and not _positions(pipe, mint)
     assert pipe.engine.reconcile_accounting()[0]
 
 
@@ -117,7 +122,7 @@ async def test_a_small_real_wallet_still_trades_in_small_sizes(enriched_token):
     pipe, mint = await _enter(enriched_token, venue)
 
     [position] = _positions(pipe, mint)
-    assert Decimal("2") <= position.capital_committed <= Decimal("9.90")
+    assert Decimal(2) <= position.capital_committed <= Decimal("9.90")
     await pipe.close_position_now(position.position_id)
 
 
@@ -150,7 +155,7 @@ async def test_a_restart_finds_a_buy_whose_outcome_was_never_recorded(enriched_t
     await restarted.recover()
 
     [position] = _positions(restarted, mint)
-    assert position.quantity == Decimal("5000")
+    assert position.quantity == Decimal(5000)
     assert (await _proposal(mint)).status == "executed"
 
 

@@ -3,7 +3,6 @@ Data Confidence Dimension Evaluator.
 Measures completeness, freshness, and agent consensus across ingested intelligence.
 """
 from datetime import datetime, timezone
-from typing import Any
 
 from app.agents.base import EvidenceItem
 from app.decision.config import DecisionEngineConfig
@@ -50,9 +49,7 @@ class DataConfidenceEvaluator(BaseDimensionEvaluator):
             if ts:
                 ts_aware = ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
                 age = max(0.0, (as_of - ts_aware).total_seconds())
-                if key in ("price", "market_observations") and age > freshness_config.max_price_staleness_seconds:
-                    staleness_penalties += 25.0
-                elif key in ("liquidity_pool", "liquidity") and age > freshness_config.max_liquidity_staleness_seconds:
+                if key in ("price", "market_observations") and age > freshness_config.max_price_staleness_seconds or key in ("liquidity_pool", "liquidity") and age > freshness_config.max_liquidity_staleness_seconds:
                     staleness_penalties += 25.0
                 elif key in ("security_findings", "security") and age > freshness_config.max_security_staleness_seconds:
                     staleness_penalties += 20.0

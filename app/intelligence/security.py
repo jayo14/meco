@@ -151,7 +151,7 @@ def decode_mint_account_data(
             raw_data_len=len(data),
             blocking_extensions=tuple(blocking),
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Failed decoding mint account bytes: %s", exc)
         return None
 
@@ -250,7 +250,7 @@ async def inspect_token_security_onchain(
         data = account.data
 
         return decode_mint_account_data(data, owner_program=owner)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Failed on-chain security inspection for %s: %s", mint_address, exc)
         return None
 

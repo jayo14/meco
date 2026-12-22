@@ -60,7 +60,7 @@ async def test_saved_limits_are_restored(wallet_client):
     apply_limits(system_state.paper_engine.risk_gateway.config, Limits())
     async with SessionLocal() as session:
         await system_state.restore(session)
-    assert system_state.paper_engine.risk_gateway.config.max_position_size_usd == Decimal("75")
+    assert system_state.paper_engine.risk_gateway.config.max_position_size_usd == Decimal(75)
 
 
 def test_gateway_defaults_match_the_limit_defaults():

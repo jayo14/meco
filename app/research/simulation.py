@@ -177,10 +177,8 @@ def simulate_paper_trade(
         p = obs.price_usd
         sec = obs.seconds_since_signal
 
-        if p > peak_price:
-            peak_price = p
-        if p < trough_price:
-            trough_price = p
+        peak_price = max(peak_price, p)
+        trough_price = min(trough_price, p)
 
         ret_from_entry = ((p - effective_entry_price) / effective_entry_price) * 100.0
 

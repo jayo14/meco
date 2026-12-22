@@ -3,6 +3,7 @@ import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from typing import ClassVar
 
 import pytest
 import pytest_asyncio
@@ -45,12 +46,12 @@ def make_pair(mint, price=0.004, liq=80000.0, vol5=40000.0, buys=120, sells=30, 
 
 # ---------------------------------------------------------------- engine-level accounting
 
-def _open(engine, mint="MintA", price=Decimal("0.01"), liq=Decimal("100000")):
+def _open(engine, mint="MintA", price=Decimal("0.01"), liq=Decimal(100000)):
     from app.trading.models import TradeProposal
 
     prop = TradeProposal(
         mint_address=mint, strategy_id="momentum_breakout", decision_id=str(uuid.uuid4()),
-        proposed_entry_price=price, proposed_position_size_usd=Decimal("200"),
+        proposed_entry_price=price, proposed_position_size_usd=Decimal(200),
         exit_conditions=ExitConditions(), proposal_expiration=datetime.now(timezone.utc) + timedelta(minutes=5),
     )
     engine.active_proposals[prop.proposal_id] = prop
@@ -58,12 +59,12 @@ def _open(engine, mint="MintA", price=Decimal("0.01"), liq=Decimal("100000")):
 
 
 def test_manual_close_settles_ledger_and_charges_sell_friction():
-    eng = PaperTradingEngine(starting_capital_usd=Decimal("10000"))
+    eng = PaperTradingEngine(starting_capital_usd=Decimal(10000))
     pos = _open(eng)
-    assert pos is not None and eng.account.available_capital < Decimal("10000")
+    assert pos is not None and eng.account.available_capital < Decimal(10000)
     spot = pos.current_mark_price
     qty = pos.quantity
-    closed, order = eng.sell_position(pos.position_id, spot, Decimal("100000"))
+    closed, order = eng.sell_position(pos.position_id, spot, Decimal(100000))
     # Sell executes BELOW spot: proceeds strictly less than qty * spot.
     assert order.executed_price < spot
     assert order.executed_size_usd < qty * spot
@@ -72,14 +73,14 @@ def test_manual_close_settles_ledger_and_charges_sell_friction():
     ok, msg = eng.reconcile_accounting()
     assert ok, msg
     assert eng.account.available_capital == eng.account.get_net_equity([])
-    assert eng.account.available_capital < Decimal("10000")  # round trip must cost money
+    assert eng.account.available_capital < Decimal(10000)  # round trip must cost money
 
 
 def test_rugged_position_is_written_off_not_sold_at_spot():
-    eng = PaperTradingEngine(starting_capital_usd=Decimal("10000"))
+    eng = PaperTradingEngine(starting_capital_usd=Decimal(10000))
     pos = _open(eng)
     cost = pos.capital_committed
-    orders = eng.evaluate_market_tick({pos.mint_address: Decimal("0")}, {pos.mint_address: Decimal("0")})
+    orders = eng.evaluate_market_tick({pos.mint_address: Decimal(0)}, {pos.mint_address: Decimal(0)})
     assert len(orders) == 1 and orders[0].executed_size_usd == Decimal("0.00")
     assert orders[0].details["written_off"] is True
     closed = eng.position_manager.all_closed_positions()[0]
@@ -89,10 +90,10 @@ def test_rugged_position_is_written_off_not_sold_at_spot():
 
 
 def test_stop_loss_exit_realises_loss_after_friction():
-    eng = PaperTradingEngine(starting_capital_usd=Decimal("10000"))
+    eng = PaperTradingEngine(starting_capital_usd=Decimal(10000))
     pos = _open(eng)
     drop = pos.entry_price * Decimal("0.80")
-    orders = eng.evaluate_market_tick({pos.mint_address: drop}, {pos.mint_address: Decimal("100000")})
+    orders = eng.evaluate_market_tick({pos.mint_address: drop}, {pos.mint_address: Decimal(100000)})
     assert len(orders) == 1
     closed = eng.position_manager.all_closed_positions()[0]
     # a 20% price drop on ~$200 is -$40 before friction; sell slippage makes it strictly worse
@@ -154,7 +155,7 @@ def make_pipeline(mint, pairs, engine=None, venue=None, **cfg):
             raise v
         return v
 
-    p = TradingPipeline(SessionLocal, engine or PaperTradingEngine(Decimal("10000")), pairs_fetcher=fetch,
+    p = TradingPipeline(SessionLocal, engine or PaperTradingEngine(Decimal(10000)), pairs_fetcher=fetch,
                         venue=venue, config=PipelineConfig(batch_size=50, **cfg))
     return p, calls
 
@@ -175,8 +176,8 @@ async def test_decision_cycle_investigates_decides_and_persists(enriched_token):
 
 
 async def _hot(enriched_token, **kw):
-    tid, mint = enriched_token
-    pipe, calls = make_pipeline(mint, [make_pair(mint, vol5=90000.0, buys=400, sells=40, ch5=45.0, liq=150000.0)], **kw)
+    _, mint = enriched_token
+    pipe, _calls = make_pipeline(mint, [make_pair(mint, vol5=90000.0, buys=400, sells=40, ch5=45.0, liq=150000.0)], **kw)
     await pipe.run_decision_cycle([mint])
     async with SessionLocal() as s:
         dec = (await s.execute(select(TokenDecisionRecord).where(TokenDecisionRecord.mint_address == mint))).scalars().one()
@@ -204,7 +205,7 @@ async def _open_via_pipeline(enriched_token):
 
 
 async def test_transient_fetch_error_never_closes_a_position(enriched_token):
-    pipe, mint = await _open_via_pipeline(enriched_token)
+    pipe, _mint = await _open_via_pipeline(enriched_token)
     state = {"v": RuntimeError("dexscreener 429")}
     pipe.fetch_pairs = lambda m: _raise(state["v"])
     for _ in range(5):
@@ -248,12 +249,12 @@ async def test_restart_recovers_open_position_and_liquidity_baseline(enriched_to
 
 
 async def test_pause_and_emergency_stop_block_entries(enriched_token):
-    tid, mint = enriched_token
+    _, mint = enriched_token
 
     class State:
         is_enrichment_paused = False
         is_paper_trading_paused = True
-        active_strategies = {"momentum_breakout": True, "liquidity_surge": True}
+        active_strategies: ClassVar = {"momentum_breakout": True, "liquidity_surge": True}
         def log_event(self, *a, **k): pass
 
     pipe, _ = make_pipeline(mint, [make_pair(mint, vol5=90000.0, buys=400, sells=40, ch5=45.0, liq=150000.0)])
@@ -263,7 +264,7 @@ async def test_pause_and_emergency_stop_block_entries(enriched_token):
 
 
 async def test_no_entry_when_fresh_quote_unavailable(enriched_token):
-    tid, mint = enriched_token
+    _, mint = enriched_token
     hot = [make_pair(mint, vol5=90000.0, buys=400, sells=40, ch5=45.0, liq=150000.0)]
     n = {"i": 0}
 
@@ -292,12 +293,12 @@ async def test_no_entry_when_token_cannot_be_sold(enriched_token):
 
 
 async def test_enrichment_pause_halts_decisions(enriched_token):
-    tid, mint = enriched_token
+    _, mint = enriched_token
 
     class State:
         is_enrichment_paused = True
         is_paper_trading_paused = False
-        active_strategies = {}
+        active_strategies: ClassVar = {}
         def log_event(self, *a, **k): pass
 
     pipe, _ = make_pipeline(mint, [make_pair(mint)])
@@ -312,7 +313,7 @@ async def test_proposals_endpoint_defaults_to_pending_only(enriched_token, monke
     from app.config.settings import get_settings
 
     monkeypatch.setattr(get_settings(), "api_auth_token", "test-token")
-    pipe, mint, dec = await _hot(enriched_token)
+    _pipe, mint, _dec = await _hot(enriched_token)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
         transport=transport, base_url="http://t", headers={"X-API-Key": "test-token"}
@@ -386,16 +387,16 @@ async def test_ruling_already_in_blocks_the_entry(enriched_token):
 async def test_owner_limits_trim_and_then_stop_entries(enriched_token):
     _, mint = enriched_token
     pipe, _calls = make_pipeline(mint, [make_pair(mint)])
-    pipe.engine.risk_gateway.config.max_position_size_usd = Decimal("40")
+    pipe.engine.risk_gateway.config.max_position_size_usd = Decimal(40)
     await pipe.run_decision_cycle(only_mints=[mint])
     opened = pipe.engine.position_manager.all_active_positions()
-    assert opened and all(p.capital_committed <= Decimal("40") for p in opened)
+    assert opened and all(p.capital_committed <= Decimal(40) for p in opened)
     assert pipe.engine.account.get_daily_spend() == sum(p.capital_committed for p in opened)
 
 
 async def test_daily_spend_limit_blocks_entries(enriched_token):
     _, mint = enriched_token
     pipe, _calls = make_pipeline(mint, [make_pair(mint)])
-    pipe.engine.risk_gateway.config.max_daily_spend_usd = Decimal("1")
+    pipe.engine.risk_gateway.config.max_daily_spend_usd = Decimal(1)
     await pipe.run_decision_cycle(only_mints=[mint])
     assert not pipe.engine.position_manager.all_active_positions()

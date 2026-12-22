@@ -66,7 +66,7 @@ logger = logging.getLogger("meco.pipeline")
 
 SELL_RETRY_SECONDS = 30.0
 # Practice assumes a large account. A real wallet starts small; below this, fees dominate.
-LIVE_MIN_TRADE_USD = Decimal("2")
+LIVE_MIN_TRADE_USD = Decimal(2)
 
 PairsFetcher = Callable[[str], Awaitable[list[MarketPair]]]
 RouteCheck = Callable[[str], Awaitable[RouteVerdict]]
@@ -115,7 +115,7 @@ def _to_decimal(value: Any) -> Decimal | None:
         return None
     try:
         d = Decimal(str(value))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     return d if d.is_finite() else None
 
@@ -201,7 +201,7 @@ class TradingPipeline:
         for t in self._tasks:
             try:
                 await t
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            except (asyncio.CancelledError, Exception):
                 pass
         self._tasks = []
         for review in list(self._reviews):
@@ -209,7 +209,7 @@ class TradingPipeline:
         await asyncio.gather(*self._reviews, return_exceptions=True)
         try:
             await self.snapshot_portfolio()  # final ledger checkpoint
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("Final portfolio snapshot failed")
         logger.info("Trading pipeline stopped.")
 
@@ -219,7 +219,7 @@ class TradingPipeline:
                 await fn()
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 self._record_error(f"{name} loop: {exc}")
                 logger.exception("Pipeline %s loop error", name)
             await asyncio.sleep(interval)
@@ -297,7 +297,7 @@ class TradingPipeline:
                 evaluated.append(mint)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 self._record_error(f"evaluating {mint[:10]}…: {exc}")
                 logger.exception("Evaluation failed for %s", mint)
         return evaluated
@@ -382,7 +382,7 @@ class TradingPipeline:
             elif ruling.action != "proceed":
                 veto = ruling.action == "veto"
                 reason = ExitReason.REVIEW_VETO if veto else ExitReason.REVIEW_SHRINK
-                fraction = Decimal("1") - Decimal(str(ruling.size_fraction))
+                fraction = Decimal(1) - Decimal(str(ruling.size_fraction))
                 for position in opened:
                     if await self._sell(position.position_id, reason, fraction):
                         applied_to = "position"
@@ -403,7 +403,7 @@ class TradingPipeline:
             self._log("INFO", f"Review of {mint[:10]}…: {ruling.action} ({ruling.reason[:120]})")
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._record_error(f"review of {decision.mint_address[:10]}…: {exc}")
             logger.exception("Trade review failed for %s", decision.mint_address)
 
@@ -425,7 +425,7 @@ class TradingPipeline:
             return
         try:
             pairs = await self.fetch_pairs(token.mint_address)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Snapshot refresh failed for %s: %s", token.mint_address, exc)
             return
         await capture_token_liquidity_snapshot(session, token=token, pairs_override=pairs)
@@ -476,7 +476,7 @@ class TradingPipeline:
         # Fresh quote or no trade.
         try:
             pairs = await self.fetch_pairs(mint)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._log("WARNING", f"Skipped entry on {mint[:10]}…: price fetch failed ({exc})")
             return []
         primary = select_primary_pair(pairs)
@@ -493,7 +493,7 @@ class TradingPipeline:
                 return []
 
         # A ruling that is already in applies before any money moves.
-        size_share = Decimal("1")
+        size_share = Decimal(1)
         if review is not None and review.done() and review.exception() is None:
             ruling = review.result()
             if ruling is not None and ruling.action != "proceed":
@@ -629,10 +629,10 @@ class TradingPipeline:
         fill = ExecutionResult(
             success=True,
             side=OrderSide.SELL,
-            requested_size_usd=Decimal("0"),
-            requested_price=Decimal("0"),
+            requested_size_usd=Decimal(0),
+            requested_price=Decimal(0),
         )
-        result = self.engine.record_sale(position_id, fill, Decimal("1"), ExitReason.MISSING_FROM_WALLET)
+        result = self.engine.record_sale(position_id, fill, Decimal(1), ExitReason.MISSING_FROM_WALLET)
         if result is None:
             return
         position, order = result
@@ -668,13 +668,13 @@ class TradingPipeline:
                 n = self._dead_pool_counts.get(mint, 0) + 1
                 self._dead_pool_counts[mint] = n
                 if n >= self.config.dead_pool_ticks:
-                    prices[mint] = Decimal("0")
-                    liquidities[mint] = Decimal("0")
+                    prices[mint] = Decimal(0)
+                    liquidities[mint] = Decimal(0)
                     self._log("CRITICAL", f"No pool found for {mint[:10]}… x{n}: treating position as rugged.")
                 continue
             self._dead_pool_counts.pop(mint, None)
             prices[mint] = price
-            liquidities[mint] = liq or Decimal("0")
+            liquidities[mint] = liq or Decimal(0)
 
         risk_flags = await self._risk_flags(mint_set)
         if self.venue is not None:
@@ -742,7 +742,7 @@ class TradingPipeline:
     async def snapshot_portfolio(self) -> None:
         try:
             await self._sync_cash()
-        except Exception as exc:  # noqa: BLE001 - the ledger is still worth saving
+        except Exception as exc:
             logger.warning("Could not read the wallet balance: %s", type(exc).__name__)
         async with self._persist_lock:
             snap = self.engine.get_portfolio_snapshot()
@@ -779,7 +779,7 @@ class TradingPipeline:
         return await self._sell(position_id, ExitReason.MANUAL_EXIT)
 
     async def _sell(
-        self, position_id: str, reason: ExitReason, fraction: Decimal = Decimal("1")
+        self, position_id: str, reason: ExitReason, fraction: Decimal = Decimal(1)
     ) -> tuple[PaperPosition, PaperOrder] | None:
         """Sell at a fresh mark; ledger and DB are updated consistently."""
         pos = self.engine.position_manager.open_positions.get(position_id)
@@ -795,7 +795,7 @@ class TradingPipeline:
                 if primary is not None:
                     price = _to_decimal(primary.price_usd) or price
                     liq = _to_decimal(primary.liquidity_usd)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Selling at last mark (fetch failed): %s", exc)
             result = self.engine.sell_position(
                 position_id, price, liq, fraction=fraction, reason=reason

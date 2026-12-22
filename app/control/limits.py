@@ -9,9 +9,9 @@ from app.trading.risk_gateway import RiskGatewayConfig
 class Limits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_per_trade_usd: Decimal = Field(default=Decimal("500"), gt=0, le=1_000_000)
-    max_daily_spend_usd: Decimal = Field(default=Decimal("2500"), gt=0, le=10_000_000)
-    max_daily_loss_usd: Decimal = Field(default=Decimal("800"), gt=0, le=1_000_000)
+    max_per_trade_usd: Decimal = Field(default=Decimal(500), gt=0, le=1_000_000)
+    max_daily_spend_usd: Decimal = Field(default=Decimal(2500), gt=0, le=10_000_000)
+    max_daily_loss_usd: Decimal = Field(default=Decimal(800), gt=0, le=1_000_000)
     max_open_positions: int = Field(default=5, ge=1, le=50)
 
 

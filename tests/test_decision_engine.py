@@ -16,11 +16,10 @@ Validates:
 """
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
-import uuid
+
 import pytest
 
 from app.agents.base import (
-    AgentConfig,
     AgentFinding,
     AgentOutput,
     AgentStatus,
@@ -31,25 +30,17 @@ from app.agents.base import (
 )
 from app.decision import (
     DecisionAuditTracer,
-    DecisionDimension,
     DecisionEngine,
     DecisionEngineConfig,
-    DecisionExplanation,
     DecisionOutcome,
-    FreshnessConfig,
-    HardRiskRuleConfig,
     HistoricalReplayEngine,
     OpportunityRanker,
     ReassessmentConfig,
-    ReassessmentDecision,
     ReassessmentManager,
     ReassessmentTriggerEvent,
     ReassessmentTriggerType,
     TokenDecisionInput,
-    TokenDecisionResult,
     build_decision_input_from_db,
-    evaluate_hard_risk_rules,
-    evaluate_input_freshness,
     get_decision_config,
     register_decision_config,
 )

@@ -1,12 +1,10 @@
 import struct
 from unittest.mock import AsyncMock
+
 import pytest
 
 from app.research.onchain import PUMP_PROGRAM_ID
 from app.solana.detector import (
-    PUMP_DISCRIMINATOR_LENGTH,
-    PUMP_TARGET_SOL_LAMPORTS,
-    BondingCurveMetrics,
     build_pump_logs_subscription_request,
     decode_bonding_curve_data,
     inspect_token_curve,

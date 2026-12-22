@@ -1,11 +1,10 @@
 import asyncio
+import struct
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import struct
 from typing import Any
 
 from solana.rpc.async_api import AsyncClient
-from solders.pubkey import Pubkey
 
 from app.research.onchain import PUMP_PROGRAM_ID, derive_pump_bonding_curve
 

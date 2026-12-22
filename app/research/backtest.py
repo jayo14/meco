@@ -11,7 +11,6 @@ Simulates trading strategies across historical checkpoints with realistic execut
 """
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from typing import Any
 
 from app.research.dataset import PointInTimeFeatures
@@ -227,10 +226,8 @@ class BacktestEngine:
                 curr_liq = float(cp.get("liquidity_usd", liq))
                 elapsed_sec = (cp_ts - t_entry).total_seconds()
 
-                if curr_p > best_p:
-                    best_p = curr_p
-                if curr_p < worst_p:
-                    worst_p = curr_p
+                best_p = max(best_p, curr_p)
+                worst_p = min(worst_p, curr_p)
 
                 gain_pct = ((curr_p - executed_entry_price) / executed_entry_price) * 100.0
 

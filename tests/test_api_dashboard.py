@@ -19,8 +19,8 @@ from app.control.store import load_controls
 from app.database.models import (
     AgentInvestigationResult,
     OperatorStateRecord,
-    Signal,
     PaperPositionRecord,
+    Signal,
     Token,
     TokenDecisionRecord,
     TokenInvestigation,
@@ -259,7 +259,7 @@ async def test_calls_show_the_contract_and_the_decision(api, seeded):
             Signal(
                 chat_id=-100, message_id=uuid.uuid4().int % 10**12, message_text="call",
                 message_created_at=now, token_address=mint, source_name="Alpha group",
-            )  # fmt: skip
+            )
         )
         await s.commit()
     calls = (await api.get("/api/calls", params={"limit": 200})).json()

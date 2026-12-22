@@ -2,13 +2,22 @@ import asyncio
 import json
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from app.research.anomalies import (
     detect_all_anomalies,
     filter_usable_signals,
     format_anomaly_markdown,
 )
-from app.research.audit import build_audit_report, format_audit_markdown
+from app.research.audit import AuditReport, build_audit_report, format_audit_markdown
+from app.research.cohorts import (
+    HISTORICAL_RESEARCH_FREEZE_TIMESTAMP,
+    HISTORICAL_RESEARCH_MAX_SIGNAL_ID,
+    SignalCohort,
+    format_baseline_cohort_markdown,
+    partition_by_cohort,
+    summarize_cohort,
+)
 from app.research.features import (
     analyze_categorical_feature,
     analyze_feature_vs_outcomes,
@@ -16,6 +25,7 @@ from app.research.features import (
     format_features_markdown,
 )
 from app.research.hypotheses import (
+    HypothesisResult,
     format_hypotheses_markdown,
     run_hypotheses_evaluation,
 )
@@ -29,14 +39,6 @@ from app.research.outcomes import (
     aggregate_outcomes,
     calculate_signal_outcome,
     format_outcomes_markdown,
-)
-from app.research.cohorts import (
-    HISTORICAL_RESEARCH_FREEZE_TIMESTAMP,
-    HISTORICAL_RESEARCH_MAX_SIGNAL_ID,
-    SignalCohort,
-    format_baseline_cohort_markdown,
-    partition_by_cohort,
-    summarize_cohort,
 )
 from app.research.presignal import (
     analyze_presignal_cohort,

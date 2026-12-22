@@ -40,7 +40,7 @@ async def main() -> None:
             try:
                 await orchestrator.schedule_initial_enrichment(token.id, token.mint_address)
                 logger.info("Scheduled initial intelligence enrichment for token #%s (%s)", token.id, token.mint_address)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 logger.warning("Failed scheduling initial enrichment: %s", e)
 
     if settings.enable_pumpportal_discovery:

@@ -59,7 +59,7 @@ class XSocialAdapter(BaseSocialAdapter):
         if created_at_str:
             try:
                 pub_date = datetime.fromisoformat(created_at_str.replace("Z", "+00:00"))
-            except Exception:  # noqa: BLE001, S110
+            except Exception:
                 pass
 
         # Public metrics
@@ -164,7 +164,7 @@ class XSocialAdapter(BaseSocialAdapter):
         except httpx.RequestError as exc:
             self.record_error(f"X API request error: {exc}")
             return []
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self.record_error(f"Unexpected X API error: {exc}")
             return []
         finally:

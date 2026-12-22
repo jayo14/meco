@@ -1,8 +1,9 @@
 from datetime import datetime, timezone
 from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agents.base import AgentFinding, AgentOutput, EvidenceItem
+from app.agents.base import AgentFinding, EvidenceItem
 
 
 class TokenInvestigationRequest(BaseModel):

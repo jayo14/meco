@@ -86,7 +86,7 @@ async def main() -> None:
                                         )
                                         if findings:
                                             await correlator.save_findings(session, findings)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.warning("Error in social polling loop for %s: %s", a.source_name, exc)
 
             await asyncio.sleep(settings.social_poll_interval)

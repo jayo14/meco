@@ -106,7 +106,7 @@ class FakeSocialAsyncSession:
         try:
             compiled = statement.compile()
             params = compiled.params or {}
-        except Exception:  # noqa: BLE001, S110
+        except Exception:
             pass
 
         # 1. Query Token by mint_address, id, or symbol

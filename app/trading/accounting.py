@@ -4,10 +4,9 @@ Guarantees strict financial precision without floating point inaccuracies.
 Enforces double-entry balance reconciliation and tracking of capital reservations,
 realised/unrealised PnL, drawdowns, and portfolio exposures.
 """
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
 import logging
-from typing import Any
+from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 
 from app.trading.models import PaperPosition, PortfolioSnapshot, PositionStatus
 
@@ -17,7 +16,7 @@ USD_PRECISION = Decimal("0.01")
 TOKEN_PRECISION = Decimal("0.00000001")
 
 
-def quantize_usd(value: Decimal | float | int | str) -> Decimal:
+def quantize_usd(value: Decimal | float | str) -> Decimal:
     """Format decimal to standard USD 2-decimal precision."""
     if not isinstance(value, Decimal):
         value = Decimal(str(value))
@@ -149,8 +148,7 @@ class PortfolioAccount:
         equity = quantize_usd(self.available_capital + self.reserved_capital + open_val)
 
         # Update high watermark peak equity
-        if equity > self.peak_equity:
-            self.peak_equity = equity
+        self.peak_equity = max(self.peak_equity, equity)
 
         return equity
 

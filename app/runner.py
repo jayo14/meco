@@ -26,10 +26,10 @@ from app.discovery.pumpportal import PumpPortalDiscoveryAdapter
 from app.discovery.solana_rpc import SolanaRpcDiscoveryAdapter
 from app.intelligence.orchestrator import TokenIntelligenceOrchestrator
 from app.market.jupiter import JupiterClient
-from app.trading.live_setup import build_venue
 from app.market.observer import recover_pending_observations
 from app.security.redaction import setup_secure_logging
 from app.telegram.bot import TelegramBot
+from app.trading.live_setup import build_venue
 from app.trading.route_check import RoundTripCheck
 
 logging.basicConfig(
@@ -143,7 +143,7 @@ async def run_supervisor(
                             logger.info("Scheduled enrichment for %d externally-registered tokens.", n)
                     except asyncio.CancelledError:
                         raise
-                    except Exception as err:  # noqa: BLE001
+                    except Exception as err:
                         logger.warning("Enrichment sweep failed: %s", err)
                     await asyncio.sleep(60.0)
 
@@ -195,7 +195,7 @@ async def run_supervisor(
             try:
                 async with SessionLocal() as session:
                     await PersistenceManager.recover_engine_state(session, system_state.paper_engine)
-            except Exception as err:  # noqa: BLE001
+            except Exception as err:
                 logger.warning("Could not restore paper-trading state for the API: %s", err)
 
         # 4. Dashboard / control API (same process, so it shares the live engine state)
@@ -227,7 +227,7 @@ async def run_supervisor(
             if server_task:
                 try:
                     await asyncio.wait_for(server_task, timeout=15.0)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     server_task.cancel()
             logger.info("API server stopped.")
         if sweep_task:

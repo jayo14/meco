@@ -342,7 +342,7 @@ class TokenIntelligenceOrchestrator:
                     await asyncio.sleep(self.poll_interval)
             except asyncio.CancelledError:
                 break
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Error in orchestrator worker loop: %s", exc)
                 await asyncio.sleep(self.poll_interval)
 

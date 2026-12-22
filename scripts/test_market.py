@@ -6,6 +6,7 @@ from app.market.snapshot import (
     select_primary_pair,
 )
 
+
 async def main() -> None:
     address = "So11111111111111111111111111111111111111112"
 

@@ -3,9 +3,7 @@ Market Conditions Dimension Evaluator.
 Evaluates order flow quality, volume-to-liquidity ratio, buy pressure,
 and price stability/volatility from live market observations and specialist market agent findings.
 """
-from datetime import datetime, timezone
-import math
-from typing import Any
+from datetime import datetime
 
 from app.agents.base import EvidenceItem
 from app.decision.config import DecisionEngineConfig

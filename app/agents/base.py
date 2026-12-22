@@ -1,9 +1,9 @@
-from abc import ABC, abstractmethod
 import asyncio
-from datetime import datetime, timezone
-from enum import Enum
 import logging
 import time
+from abc import ABC, abstractmethod
+from datetime import datetime, timezone
+from enum import Enum
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -155,25 +155,21 @@ class BaseAgent(ABC):
     @abstractmethod
     def name(self) -> str:
         """Unique agent identifier."""
-        pass
 
     @property
     @abstractmethod
     def responsibility(self) -> str:
         """Clear statement of agent's domain responsibility."""
-        pass
 
     @property
     @abstractmethod
     def required_input(self) -> list[str]:
         """List of required fields/entities in context."""
-        pass
 
     @property
     @abstractmethod
     def available_tools(self) -> list[str]:
         """List of tools or data sources available to this agent."""
-        pass
 
     @property
     def expected_output_schema(self) -> type[AgentOutput]:
@@ -184,12 +180,10 @@ class BaseAgent(ABC):
     @abstractmethod
     def evidence_requirements(self) -> list[str]:
         """Specific evidence types required for findings."""
-        pass
 
     @abstractmethod
     async def investigate(self, context: InvestigationContext) -> AgentOutput:
         """Core specialized investigation logic to implement."""
-        pass
 
     async def run(self, context: InvestigationContext) -> AgentOutput:
         """
@@ -264,7 +258,7 @@ class BaseAgent(ABC):
                     agent_name=self.name,
                     status=AgentStatus.FAILED,
                     confidence=0.0,
-                    error_message=f"{exc_type_name}: {str(exc)}",
+                    error_message=f"{exc_type_name}: {exc!s}",
                     execution_duration_ms=duration_ms,
                     insufficient_evidence=True,
                     insufficient_evidence_reason=f"Execution failed: {exc_type_name}",
@@ -275,7 +269,7 @@ class BaseAgent(ABC):
             agent_name=self.name,
             status=AgentStatus.FAILED,
             confidence=0.0,
-            error_message=f"Exhausted retries: {str(last_exception)}",
+            error_message=f"Exhausted retries: {last_exception!s}",
             execution_duration_ms=duration_ms,
             insufficient_evidence=True,
             insufficient_evidence_reason="Retries exhausted",

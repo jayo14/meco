@@ -19,6 +19,7 @@ Validates all Section 9 acceptance criteria:
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from app.decision.models import (
@@ -34,30 +35,22 @@ from app.trading import (
     ExitConditions,
     ExitReason,
     OrderSide,
-    OrderType,
     PaperExecutionSimulator,
-    PaperOrder,
     PaperPosition,
     PaperTradingEngine,
     PerformanceAnalyzer,
     PersistenceManager,
     PortfolioAccount,
-    PortfolioSnapshot,
     PositionManager,
     PositionSizer,
     PositionSizingConfig,
     PositionStatus,
-    PreTradeRiskGateway,
-    ProposalGenerator,
     ProposalStatus,
     RiskGatewayConfig,
     SizingMethod,
     StopLossConfig,
-    StrategyRegistry,
     TakeProfitConfig,
     TakeProfitStage,
-    TradeProposal,
-    quantize_usd,
 )
 
 

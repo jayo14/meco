@@ -2,10 +2,9 @@
 Versioned, deterministic scoring and engine configuration for Meco Decision Engine.
 Allows transparent parameter versioning and historical reproducibility.
 """
-from datetime import datetime, timezone
 import hashlib
 import json
-from typing import Any
+from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field
 

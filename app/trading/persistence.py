@@ -3,10 +3,9 @@ State Persistence and Restart Recovery Manager for Meco Paper Trading Engine (Ph
 Saves positions, orders, proposals, and portfolio snapshots to the database
 and restores complete in-memory engine state upon process restarts.
 """
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
-import logging
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,8 +28,6 @@ from app.trading.models import (
     PortfolioSnapshot,
     PositionStatus,
     ProposalStatus,
-    StopLossConfig,
-    TakeProfitConfig,
     TradeProposal,
 )
 
@@ -338,7 +335,7 @@ class PersistenceManager:
                         status=PositionStatus.CLOSED,
                         entry_time=rec.entry_time,
                         entry_price=Decimal(str(rec.entry_price)),
-                        quantity=Decimal("0"),
+                        quantity=Decimal(0),
                         capital_committed=Decimal("0.00"),
                         current_mark_price=Decimal(str(rec.current_mark_price)),
                         unrealised_pnl_usd=Decimal("0.00"),
@@ -356,7 +353,7 @@ class PersistenceManager:
                 )
                 if rec.closed_at and rec.closed_at.strftime("%Y-%m-%d") == today:
                     daily += Decimal(str(rec.realised_pnl_usd)) - Decimal(str(rec.total_fees_paid_usd))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Skipping unreadable closed position %s during recovery: %s", rec.id, exc)
 
         if daily != Decimal("0.00"):
@@ -374,7 +371,7 @@ class PersistenceManager:
         sizes = list((await session.execute(spent_stmt)).scalars().all())
         engine.account.daily_spend.clear()
         if sizes:
-            engine.account.record_spend(sum((Decimal(str(v)) for v in sizes), Decimal("0")))
+            engine.account.record_spend(sum((Decimal(str(v)) for v in sizes), Decimal(0)))
 
         logger.info(f"Restart recovery complete: restored {restored_count} active positions.")
         return restored_count

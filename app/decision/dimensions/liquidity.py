@@ -3,7 +3,6 @@ Liquidity Quality Dimension Evaluator.
 Evaluates depth, LP token burn/lock status, pool maturity, and reserve health.
 """
 from datetime import datetime, timezone
-from typing import Any
 
 from app.agents.base import EvidenceItem
 from app.decision.config import DecisionEngineConfig

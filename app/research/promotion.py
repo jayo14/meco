@@ -10,11 +10,11 @@ Enforces strict, auditable gates for model and strategy promotion:
 
 Invariant: No model or strategy can self-promote merely due to in-sample metrics.
 """
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
-import uuid
 
 from app.research.dataset import DatasetManifest
 from app.research.metrics import QuantitativeReport

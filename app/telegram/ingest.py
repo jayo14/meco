@@ -83,7 +83,7 @@ async def ingest_message(
                 if db_post:
                     await matcher.associate_post(session, db_post)
                     await narrative_engine.associate_post_narratives(session, db_post)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Failed ingesting telegram message into social pipeline: %s", exc)
 
     signal = extract_token_signal(
@@ -165,7 +165,7 @@ async def ingest_message(
                 source_name=source_name,
                 source_username=source_username,
             )
-    except Exception as reg_exc:  # noqa: BLE001
+    except Exception as reg_exc:
         logger.warning(
             "Canonical token resolution skipped for Telegram signal: %s",
             reg_exc,

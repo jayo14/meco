@@ -62,7 +62,7 @@ class TelegramBot:
                 await self.poll_once(link)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Telegram polling failed: %s", exc)
                 await asyncio.sleep(10)
 
@@ -79,7 +79,7 @@ class TelegramBot:
                     await self._send(link, link.chat_id, text)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Telegram message not sent: %s", exc)
 
     def _report_new_day(self) -> None:

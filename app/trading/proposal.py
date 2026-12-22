@@ -3,13 +3,11 @@ Trade Proposal Generator for Meco Paper Trading Engine (Phase 6).
 Translates Decision Engine institutional findings and candidate verdicts
 into structured, executable trade proposals without directly executing them.
 """
+import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-import logging
-from typing import Any
 
 from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisionResult
-from app.trading.accounting import quantize_usd
 from app.trading.models import (
     ExitConditions,
     PortfolioSnapshot,
@@ -116,12 +114,6 @@ class ProposalGenerator:
                 rejection_reason=f"Position sizing rejected: {sizing.rejection_reason}",
                 risk_assessment={"decision_confidence": decision.confidence},
             )
-
-        # 5. Estimate Expected Price Impact
-        reserve_side = pool_liq_usd / Decimal("2.0") if pool_liq_usd > 0 else Decimal("1.0")
-        expected_impact_pct = quantize_usd(
-            (sizing.allocated_size_usd / (reserve_side + sizing.allocated_size_usd)) * Decimal("100.0")
-        )
 
         # 6. Configure Strategy-Specific Exit Conditions
         if "breakout" in strategy_id:

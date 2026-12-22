@@ -114,6 +114,6 @@ class SocialIngestionService:
                     res = await self.ingest_post(session, p)
                     if res is not None:
                         results.append(res)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.warning("Error ingesting post #%s from %s: %s", p.external_id, p.source, exc)
         return results

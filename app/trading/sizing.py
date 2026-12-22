@@ -6,7 +6,6 @@ Persists all sizing inputs and applied constraints.
 """
 from decimal import Decimal
 from enum import Enum
-import math
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field

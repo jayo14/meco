@@ -190,7 +190,7 @@ class SolanaRpcDiscoveryAdapter(BaseDiscoveryAdapter):
                         mint = getattr(bal, "mint", None)
                         if mint and is_valid_solana_address(str(mint)):
                             return str(mint)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.debug("Failed on-chain transaction lookup for %s: %s", signature, e)
         return None
 

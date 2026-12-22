@@ -199,7 +199,6 @@ async def test_research_agent_standalone():
     # Check finding categorizations
     facts = output.facts()
     observations = output.observations()
-    inferences = output.inferences()
 
     assert any("Token Identity Registered" in f.title for f in facts)
     assert any("Public Project Presence" in f.title for f in facts)
@@ -654,7 +653,7 @@ async def test_orchestrator_partial_completion_on_agent_failure():
             mint_address=mint,
             requested_agents=["research", "failing_agent"],
         )
-        handoff = await orchestrator.investigate_token(fake_session, req)
+        await orchestrator.investigate_token(fake_session, req)
 
     stored_inv = next(iter(fake_session.db_state["investigations"].values()))
     assert stored_inv.status == "partial"

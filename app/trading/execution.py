@@ -5,15 +5,14 @@ constant-product AMM price impact, DEX fees, Solana priority fees, latency drift
 partial fills, and failure modes.
 Clearly labels all assumptions. Never represents estimated fills as real exchange fills.
 """
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
 import logging
-from typing import Any
+from datetime import datetime, timezone
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.trading.accounting import quantize_usd
-from app.trading.models import OrderSide, ExecutionResult
+from app.trading.models import ExecutionResult, OrderSide
 
 logger = logging.getLogger("meco.trading.execution")
 

@@ -15,9 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import OperatorControlCommand
 from app.api.state import system_state
+from app.control.audit import audit
 from app.control.store import save_controls
 from app.database.session import get_db
-from app.control.audit import audit
 from app.security.auth import verify_operator_access
 
 router = APIRouter(prefix="/controls", tags=["Operator Controls"])

@@ -4,9 +4,8 @@ Target Labels & Executable Exit Modeling for Meco Quantitative Research (Phase 7
 Computes forward path-dependent target variables, excursions, and executable
 exit classifications. Avoids treating temporary illiquid spikes as successful trades.
 """
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any
 
 
@@ -161,8 +160,7 @@ class TargetLabelComputer:
                 worst_ret = ret_pct
                 sec_mae = int(elapsed)
 
-            if liq < min_liq:
-                min_liq = liq
+            min_liq = min(min_liq, liq)
 
             # Milestones
             if ret_pct >= 20.0 and sec_p20 is None:
@@ -214,10 +212,10 @@ class TargetLabelComputer:
             return round(ret, 2), chosen_liq
 
         r1, _ = find_horizon_return(60, tolerance_secs=30)
-        r5, l5 = find_horizon_return(300, tolerance_secs=60)
+        r5, _ = find_horizon_return(300, tolerance_secs=60)
         r15, l15 = find_horizon_return(900, tolerance_secs=180)
         r30, _ = find_horizon_return(1800, tolerance_secs=300)
-        r60, l60 = find_horizon_return(3600, tolerance_secs=600)
+        r60, _ = find_horizon_return(3600, tolerance_secs=600)
 
         labels.return_1m_pct = r1
         labels.return_5m_pct = r5

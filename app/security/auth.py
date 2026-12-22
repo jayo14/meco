@@ -38,7 +38,7 @@ def _reject(detail: str, code: int = status.HTTP_401_UNAUTHORIZED) -> HTTPExcept
 
 def verify_operator_access(
     request: Request,
-    auth_header: HTTPAuthorizationCredentials | None = Security(security_bearer),  # noqa: B008
+    auth_header: HTTPAuthorizationCredentials | None = Security(security_bearer),
     x_api_key: str | None = Header(None, alias="X-API-Key"),
 ) -> str:
     """Return who is calling: the owner's wallet address, or TOKEN_CALLER."""

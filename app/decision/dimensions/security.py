@@ -3,8 +3,7 @@ Security Risk Dimension Evaluator.
 Measures contract, authority, and protocol safety.
 Note: In this dimension, a higher score represents HIGHER RISK (danger).
 """
-from datetime import datetime, timezone
-from typing import Any
+from datetime import datetime
 
 from app.agents.base import EvidenceItem
 from app.decision.config import DecisionEngineConfig

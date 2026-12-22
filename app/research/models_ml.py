@@ -13,10 +13,9 @@ Implements:
 3. Standardized Evaluation Metrics:
    - ROC-AUC, Brier score, Log Loss, Precision, Recall, F1, Accuracy.
 """
+import random
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-import math
-import random
 from typing import Any
 
 import numpy as np
@@ -67,7 +66,6 @@ class BaseMLModel(ABC):
     @abstractmethod
     def predict_proba(self, X: list[list[float]]) -> list[float]:
         """Return probability of positive class (target = 1) for each sample."""
-        pass
 
     def predict(self, X: list[list[float]], threshold: float = 0.5) -> list[int]:
         """Return binary prediction based on decision threshold."""

@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.mark.parametrize("module", ["app.runner", "app.telegram.bot", "app.telegram.client"])
 def test_entry_points_import_on_their_own(module, tmp_path):
     """A fresh interpreter, because other tests' imports would hide a cycle."""
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: PLW1510 -- the test checks the code itself
+
         [sys.executable, "-c", f"import {module}"],
         cwd=tmp_path,  # importing the channel reader creates its session file
         capture_output=True,

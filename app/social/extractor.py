@@ -89,6 +89,6 @@ def extract_urls(text: str) -> list[str]:
             if parsed.scheme in ("http", "https") and parsed.netloc and cleaned not in seen:
                 seen.add(cleaned)
                 valid_urls.append(cleaned)
-        except Exception:  # noqa: BLE001, S112
+        except Exception:  # noqa: S112
             continue
     return valid_urls

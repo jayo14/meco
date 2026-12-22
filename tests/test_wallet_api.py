@@ -10,6 +10,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 
 import base58
 import pytest
@@ -33,7 +34,7 @@ BLOCKHASH = str(Hash.new_unique())
 
 
 class Chain(BaseHTTPRequestHandler):
-    sent: list[bytes] = []
+    sent: ClassVar[list[bytes]] = []
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["content-length"])))
@@ -143,11 +144,11 @@ async def test_set_up_fund_limit_and_withdraw(signer):
     assert actions[:3] == ["withdrew", "wallet_limits_changed", "wallet_set_up"]
 
 
-async def test_the_signer_stops_without_a_passphrase(tmp_path):
+def test_the_signer_stops_without_a_passphrase(tmp_path):
     result = subprocess.run(
         [str(SIGNER)],
         env={"SIGNER_DIR": str(tmp_path), "SIGNER_SOCKET": str(tmp_path / "s"),
              "SOLANA_RPC_URL": "http://127.0.0.1:1"},
-        capture_output=True, text=True, timeout=10,
+        capture_output=True, text=True, timeout=10, check=False,
     )
     assert result.returncode == 1 and "SIGNER_PASSPHRASE" in result.stderr

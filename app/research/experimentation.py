@@ -7,11 +7,11 @@ Maintains versioned registries of:
 - Experiment runs, training configs, and validation scores.
 - Audit trails preventing unauthorized or unverified strategy tampering.
 """
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
-import uuid
 
 from app.research.dataset import DatasetManifest
 from app.research.metrics import QuantitativeReport

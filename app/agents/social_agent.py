@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -103,7 +103,6 @@ class SocialIntelligenceAgent(BaseAgent):
         now_utc = datetime.now(timezone.utc)
         mint_address = context.mint_address
         social_data = context.social_data or {}
-        profile = context.profile
 
         findings: list[AgentFinding] = []
         evidence_references: list[EvidenceItem] = []

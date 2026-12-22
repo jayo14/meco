@@ -6,9 +6,9 @@ and portfolio accounting.
 Fills are simulated here. In live mode the pipeline gets a fill from the venue instead and records
 it through the same checks and ledger.
 """
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
-import logging
 
 from app.decision.models import TokenDecisionInput, TokenDecisionResult
 from app.trading.accounting import PortfolioAccount, quantize_usd
@@ -17,11 +17,9 @@ from app.trading.models import (
     ExecutionResult,
     ExitReason,
     OrderSide,
-    OrderType,
     PaperOrder,
     PaperPosition,
     PortfolioSnapshot,
-    PositionStatus,
     ProposalStatus,
     TradeProposal,
 )
@@ -293,14 +291,14 @@ class PaperTradingEngine:
         pool_liquidity_usd: Decimal | None = None,
         as_of: datetime | None = None,
         *,
-        fraction: Decimal = Decimal("1"),
+        fraction: Decimal = Decimal(1),
         reason: ExitReason = ExitReason.MANUAL_EXIT,
     ) -> tuple[PaperPosition, PaperOrder] | None:
         """
         Sell all or part of a position outside the exit rules (operator or model review), through
         the execution simulator, and settle the ledger.
         """
-        if not Decimal("0") < fraction <= Decimal("1"):
+        if not Decimal(0) < fraction <= Decimal(1):
             raise ValueError("fraction must be in (0, 1]")
         pos = self.position_manager.open_positions.get(position_id)
         if pos is None:
@@ -326,8 +324,8 @@ class PaperTradingEngine:
             qty = sold
             exit_price, fee = sim.executed_price, sim.total_fee_usd
             proceeds = quantize_usd(qty * exit_price)
-        elif liquidity <= Decimal("0.00") or mark_price <= Decimal("0"):
-            qty, exit_price, fee, proceeds = sold, Decimal("0"), Decimal("0.00"), Decimal("0.00")
+        elif liquidity <= Decimal("0.00") or mark_price <= Decimal(0):
+            qty, exit_price, fee, proceeds = sold, Decimal(0), Decimal("0.00"), Decimal("0.00")
         else:
             # Pool too shallow for an orderly exit at this size: honour the operator override but
             # pessimistically (full 10% haircut) rather than pretending spot is achievable.
@@ -387,7 +385,7 @@ class PaperTradingEngine:
         cost = proposal.proposed_position_size_usd
         self.account.record_spend(cost, as_of=proposal.proposal_timestamp)
         self.account.reserve_capital(cost)
-        self.account.commit_entry(amount_committed=cost, fee=Decimal("0"))
+        self.account.commit_entry(amount_committed=cost, fee=Decimal(0))
         position = self.position_manager.open_position(
             proposal_id=proposal.proposal_id,
             mint_address=proposal.mint_address,

@@ -126,7 +126,7 @@ class LiveVenue:
                 lamports=lamports,
                 min_tokens=order.min_out,
             )
-        except Exception as exc:  # noqa: BLE001 - nothing has been sent yet
+        except Exception as exc:
             return _failed(OrderSide.BUY, size_usd, f"not sent: {_reason(exc)}")
 
         sent = await self._send(signed["transaction"], order.request_id)
@@ -139,7 +139,7 @@ class LiveVenue:
         return _filled(OrderSide.BUY, spent, price, held - held_before, decimals, signed)
 
     async def sell(self, mint: str, fraction: Decimal) -> ExecutionResult:
-        zero = Decimal("0")
+        zero = Decimal(0)
         try:
             price = await self.sol_usd()
             held_before, decimals = await self.token_balance(mint)
@@ -159,7 +159,7 @@ class LiveVenue:
                 tokens=amount,
                 min_lamports=order.min_out,
             )
-        except Exception as exc:  # noqa: BLE001 - nothing has been sent yet
+        except Exception as exc:
             return _failed(OrderSide.SELL, zero, f"not sent: {_reason(exc)}")
 
         sent = await self._send(signed["transaction"], order.request_id)
@@ -189,7 +189,7 @@ class LiveVenue:
                 held, decimals = await self.token_balance(mint)
                 if changed(held):
                     return held, decimals
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Could not read the balance of %s: %s", mint, type(exc).__name__)
                 held = None
             if time.monotonic() >= deadline:
@@ -217,7 +217,7 @@ def _failed(
         success=False,
         side=side,
         requested_size_usd=size_usd,
-        requested_price=Decimal("0"),
+        requested_price=Decimal(0),
         failure_reason=reason,
         outcome_unknown=unknown,
     )

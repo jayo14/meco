@@ -2,6 +2,7 @@ import json
 import logging
 import re
 from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger("meco.agents.llm.sanitizer")

@@ -9,12 +9,11 @@ Evaluates open positions on market and risk events, enforcing:
 - MFE / MAE excursion tracking.
 Guarantees AI agents cannot override mandatory risk limits.
 """
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
-import logging
-from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from app.trading.accounting import PortfolioAccount, quantize_usd
 from app.trading.execution import PaperExecutionSimulator
@@ -26,7 +25,6 @@ from app.trading.models import (
     PaperOrder,
     PaperPosition,
     PositionStatus,
-    ExecutionResult,
 )
 
 logger = logging.getLogger("meco.trading.position_manager")
@@ -233,22 +231,19 @@ class PositionManager:
         pos.updated_at = now
 
         # Update peak price for trailing stops
-        if current_price > pos.peak_price:
-            pos.peak_price = current_price
+        pos.peak_price = max(pos.peak_price, current_price)
 
         # Unrealised PnL = (current_price - entry_price) * remaining_quantity
         pnl = (current_price - pos.entry_price) * pos.quantity
         pos.unrealised_pnl_usd = quantize_usd(pnl)
 
         # Track Maximum Favourable Excursion (MFE)
-        if pos.unrealised_pnl_usd > pos.max_favourable_excursion_usd:
-            pos.max_favourable_excursion_usd = pos.unrealised_pnl_usd
+        pos.max_favourable_excursion_usd = max(pos.max_favourable_excursion_usd, pos.unrealised_pnl_usd)
 
         # Track Maximum Adverse Excursion (MAE)
         if pos.unrealised_pnl_usd < Decimal("0.00"):
             adverse = abs(pos.unrealised_pnl_usd)
-            if adverse > pos.max_adverse_excursion_usd:
-                pos.max_adverse_excursion_usd = adverse
+            pos.max_adverse_excursion_usd = max(pos.max_adverse_excursion_usd, adverse)
 
     def due_exits(
         self,
@@ -372,7 +367,7 @@ class PositionManager:
                 proceeds = quantize_usd(quantity * sale_price)
             elif liquidity <= 0 or price <= 0:
                 # Pool drained or price gone: the position is a total loss (a rug).
-                quantity, sale_price = qty_to_exit, Decimal("0")
+                quantity, sale_price = qty_to_exit, Decimal(0)
                 proceeds = fee = Decimal("0.00")
             else:
                 logger.warning(

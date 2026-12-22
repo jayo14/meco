@@ -68,7 +68,7 @@ class LLMClient:
             )
             self.budget.add_tokens(response.usage.total_tokens)
             return response
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.error("LLM call failed: %s", type(exc).__name__)
             return LLMResponse[T](
                 error=type(exc).__name__,

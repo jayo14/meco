@@ -4,9 +4,9 @@ Enforces non-negotiable hard risk constraints before ANY simulated trade executi
 Completely independent of LLM recommendations and decision engine soft scoring.
 Persists every risk evaluation and rejection reason.
 """
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
-import logging
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field

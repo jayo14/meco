@@ -3,15 +3,14 @@ Trading History and Performance Analytics for Meco Paper Trading Engine (Phase 6
 Evaluates paper trade records to compute win rates, profit factors, Sharpe ratios,
 fee drags, MFE/MAE distributions, and strategy attribution.
 """
-from datetime import datetime
-from decimal import Decimal
 import math
-from typing import Any
+from datetime import datetime, timezone
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.trading.accounting import quantize_usd
-from app.trading.models import PaperPosition, PortfolioSnapshot, PositionStatus
+from app.trading.models import PaperPosition, PortfolioSnapshot
 
 
 class StrategyPerformanceSummary(BaseModel):
@@ -97,7 +96,7 @@ class PerformanceAnalyzer:
         portfolio: PortfolioSnapshot | None = None,
         as_of: datetime | None = None,
     ) -> TradingPerformanceReport:
-        now = as_of or (datetime.now() if not portfolio else portfolio.timestamp)
+        now = as_of or (datetime.now(timezone.utc) if not portfolio else portfolio.timestamp)
 
         total_trades = len(closed_positions)
         if total_trades == 0:

@@ -1,6 +1,6 @@
 """Decision Centre API: persisted decision-engine outcomes with their evidence."""
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import desc, select
@@ -46,8 +46,8 @@ def risk_level_for(record: TokenDecisionRecord) -> str:
 @router.get("", response_model=list[DecisionRecordItem])
 async def list_decisions(
     db: AsyncSession = Depends(get_db),
-    outcome: Optional[str] = Query(None),
-    risk_level: Optional[str] = Query(None),
+    outcome: str | None = Query(None),
+    risk_level: str | None = Query(None),
     limit: int = Query(50, ge=1, le=100),
 ):
     now = datetime.now(timezone.utc)

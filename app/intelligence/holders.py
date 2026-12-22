@@ -68,7 +68,7 @@ async def fetch_token_largest_accounts(
         ]
         entries.sort(key=lambda h: h.amount, reverse=True)
         return entries
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Failed fetching largest accounts for %s: %s", mint_address, type(exc).__name__)
         return []
 

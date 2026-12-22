@@ -1,4 +1,3 @@
-from collections import Counter
 from typing import Any
 
 from app.database.models import MarketObservation, Signal

@@ -29,7 +29,7 @@ async def probe_rpc() -> dict:
         async with rpc_client() as client:
             await client.get_slot()
         ok, err = True, None
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         # Exception text can contain the RPC URL and its API key.
         ok, err = False, type(exc).__name__
     _rpc_cache.update(
@@ -47,7 +47,7 @@ async def get_system_health(db: AsyncSession = Depends(get_db)):
     db_ok = True
     try:
         await db.execute(text("SELECT 1"))
-    except Exception:  # noqa: BLE001
+    except Exception:
         db_ok = False
 
     sources: list[dict] = []
