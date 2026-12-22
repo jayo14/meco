@@ -154,6 +154,7 @@ class TradingPipeline:
         engine.live = venue is not None
         if venue is not None:
             engine.sizer.config.min_position_size_usd = LIVE_MIN_TRADE_USD
+        self._signer_stopped: bool | None = None  # as last told to the signer
         self._in_flight = 0  # real swaps whose outcome is not yet in the ledger
         self._selling: set[str] = set()
         self._retry_sell_at: dict[str, float] = {}
@@ -369,6 +370,18 @@ class TradingPipeline:
             self._record_error(f"learning from {decision.mint_address[:10]}…: {exc}")
             logger.exception("Could not record %s for learning", decision.mint_address)
             return False
+
+    async def _mirror_stop(self) -> None:
+        """
+        Stop, wherever it came from, also stops the signer buying. It still sells. A failed call
+        is retried on the next tick.
+        """
+        if self.venue is None:
+            return
+        stopped = self.engine.risk_gateway.is_emergency_stop_active
+        if stopped != self._signer_stopped:
+            await self.venue.set_stopped(stopped)
+            self._signer_stopped = stopped
 
     # ------------------------------------------------------------------ slow path
 
@@ -669,6 +682,7 @@ class TradingPipeline:
 
     async def run_monitor_cycle(self) -> list[PaperOrder]:
         """Mark open positions to market and execute any triggered exits."""
+        await self._mirror_stop()
         positions = self.engine.position_manager.all_active_positions()
         if not positions:
             self.stats.last_monitor_at = datetime.now(timezone.utc)

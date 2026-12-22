@@ -26,6 +26,7 @@ from app.config.settings import get_settings
 from app.control.store import OWNER, save_state
 from app.database.models import AuditLogRecord, OperatorStateRecord
 from app.database.session import SessionLocal
+from app.wallet.signer import SignerClient
 
 SIGNER = Path(__file__).resolve().parents[1] / "signer" / "target" / "debug" / "miko-signer"
 pytestmark = pytest.mark.skipif(not SIGNER.exists(), reason="build the signer: cargo build")
@@ -152,3 +153,12 @@ def test_the_signer_stops_without_a_passphrase(tmp_path):
         capture_output=True, text=True, timeout=10, check=False,
     )
     assert result.returncode == 1 and "SIGNER_PASSPHRASE" in result.stderr
+
+
+async def test_the_signer_remembers_a_stop(signer):
+    client = SignerClient(get_settings().signer_socket)
+    await client.call("set_owner", owner=str(Keypair().pubkey()))
+    await client.call("stop")
+    assert (await client.call("status"))["stopped"]
+    await client.call("resume")
+    assert not (await client.call("status"))["stopped"]

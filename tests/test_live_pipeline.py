@@ -21,7 +21,11 @@ class Venue:
         self.held: dict[str, int] = {}
         self.buys = 0
         self.max_buy = Decimal(1000)
+        self.stops: list[bool] = []
         self.sells: list[tuple[str, Decimal]] = []
+
+    async def set_stopped(self, stopped):
+        self.stops.append(stopped)
 
     async def wallet_usd(self):
         return self.cash
@@ -179,3 +183,24 @@ async def test_practice_mode_never_loads_real_positions(enriched_token):
     # Leave nothing open for other tests' restarts to find.
     for position in _positions(pipe, mint):
         await pipe.close_position_now(position.position_id)
+
+
+async def test_kill_switch_drill(enriched_token):
+    """Stop: the signer is told, nothing is bought, and an open trade can still be sold."""
+    venue = Venue("1000")
+    pipe, mint = await _enter(enriched_token, venue)
+    [position] = _positions(pipe, mint)
+    await pipe.run_monitor_cycle()
+    assert venue.stops == [False]
+
+    pipe.engine.trigger_emergency_stop("drill")
+    await pipe.run_monitor_cycle()
+    await pipe.run_monitor_cycle()
+    assert venue.stops == [False, True]  # told once
+
+    assert await pipe.close_position_now(position.position_id) is not None
+    assert _positions(pipe, mint) == []
+
+    pipe.engine.reset_emergency_stop()
+    await pipe.run_monitor_cycle()
+    assert venue.stops == [False, True, False]

@@ -55,6 +55,10 @@ class LiveVenue:
         await self.signer.call("set_owner", owner=owner)  # refuses a different owner
         self.wallet = (await self.signer.call("status"))["address"]
 
+    async def set_stopped(self, stopped: bool) -> None:
+        """While stopped the signer refuses every buy. Selling still works."""
+        await self.signer.call("stop" if stopped else "resume")
+
     # ------------------------------------------------------------------ balances
 
     async def sol_usd(self) -> Decimal:
