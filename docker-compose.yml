@@ -10,10 +10,29 @@ services:
       - API_HOST=0.0.0.0
       - API_PORT=8000
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - signer_socket:/run/signer
+
+  # Real money only (--profile live). Holds the trading key, which the app cannot read: the two
+  # share nothing but the socket.
+  signer:
+    build: ./signer
+    container_name: meco_signer
+    profiles: ["live"]
+    restart: unless-stopped
+    env_file:
+      - path: signer.env
+        required: false
+    volumes:
+      - signer_data:/data
+      - signer_socket:/run/signer
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
 
   # Optional: Telegram signal listener (needs TELEGRAM_API_ID/HASH; first run is
   # interactive: docker compose run --rm telegram)
@@ -27,11 +46,32 @@ services:
       - .env
     environment:
       - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/meco
+      # Keep the login session on the volume so a rebuild does not sign you out.
+      - TELEGRAM_SESSION_NAME=data/meco
     depends_on:
       db:
         condition: service_healthy
     volumes:
       - telethon_session:/app/data
+
+  # A compressed copy of the database every day in ./backups, kept for two weeks.
+  backup:
+    image: postgres:15-alpine
+    container_name: meco_backup
+    restart: unless-stopped
+    command: ["sh", "/scripts/backup.sh", "daily"]
+    environment:
+      - PGHOST=db
+      - PGUSER=postgres
+      - PGPASSWORD=postgres
+      - PGDATABASE=meco
+      - BACKUP_DIR=/backups
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
 
   db:
     image: postgres:15-alpine
@@ -54,3 +94,5 @@ services:
 volumes:
   postgres_data:
   telethon_session:
+  signer_data:
+  signer_socket:

@@ -5,11 +5,11 @@ Extracts observable features strictly at prediction timestamp T+0.
 Guarantees point-in-time correctness with zero future look-ahead bias.
 Supports versioned dataset manifest generation with SHA-256 reproducibility hashes.
 """
+import hashlib
+import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
-import hashlib
-import json
 from typing import Any
 
 

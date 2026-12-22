@@ -19,4 +19,3 @@ class BaseDimensionEvaluator(ABC):
         as_of: datetime,
     ) -> DimensionScore:
         """Evaluate dimension score, confidence, components, and evidence."""
-        pass

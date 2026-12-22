@@ -3,8 +3,7 @@ Social Traction Dimension Evaluator.
 Evaluates organic social momentum, mention velocity, author diversity,
 sentiment, spam penalty, and specialist social agent findings.
 """
-from datetime import datetime, timezone
-from typing import Any
+from datetime import datetime
 
 from app.agents.base import EvidenceItem
 from app.decision.config import DecisionEngineConfig

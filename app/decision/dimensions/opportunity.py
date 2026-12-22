@@ -3,11 +3,9 @@ Opportunity Quality Dimension Evaluator.
 Synthesizes trading momentum, volume acceleration, research agent findings,
 and validated statistical model expectations into an opportunity score.
 """
-from datetime import datetime, timezone
-import math
-from typing import Any
+from datetime import datetime
 
-from app.agents.base import EvidenceItem, FindingType
+from app.agents.base import EvidenceItem
 from app.decision.config import DecisionEngineConfig
 from app.decision.dimensions.base import BaseDimensionEvaluator
 from app.decision.models import DecisionDimension, DimensionScore, TokenDecisionInput
@@ -97,7 +95,6 @@ class OpportunityQualityEvaluator(BaseDimensionEvaluator):
         res_out = input_data.research_agent_output
         if res_out and res_out.status.value == "completed":
             facts_count = len(res_out.facts())
-            hypotheses = res_out.hypotheses()
             # Score based on confidence and verified findings
             research_base = res_out.confidence * 80.0 + min(20.0, facts_count * 4.0)
             research_score = min(100.0, max(0.0, research_base))

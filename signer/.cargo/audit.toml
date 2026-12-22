@@ -1,0 +1,4 @@
+[advisories]
+# RUSTSEC-2026-0620 is in the AVX-512 backend, which 4.x only has on nightly. The signer is built
+# with stable Rust (see Dockerfile). Drop this when ed25519-dalek 3 is adopted.
+ignore = ["RUSTSEC-2026-0620"]

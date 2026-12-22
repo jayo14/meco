@@ -2,20 +2,17 @@
 Intelligence Bridge: Reconstructs TokenDecisionInput from database models
 and connects AgentOrchestrator investigation results to the Decision Engine.
 """
-from datetime import datetime, timezone
 import logging
-from typing import Any
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.agents.base import (
     AgentFinding,
     AgentOutput,
     AgentStatus,
     EvidenceItem,
-    FindingType,
     HardRiskCondition,
     SoftWarning,
 )
@@ -32,6 +29,7 @@ from app.database.models import (
     TokenSecurityProfile,
 )
 from app.decision.models import TokenDecisionInput
+from app.intelligence.deployer import build_deployer_intelligence
 
 logger = logging.getLogger("meco.decision.bridge")
 
@@ -121,6 +119,8 @@ async def build_decision_input_from_db(
             "is_mutable": sec.is_mutable,
             "transfer_fee_bps": sec.transfer_fee_basis_points or 0,
             "lp_burned_percentage": 100.0 if sec.is_lp_burned_or_locked else 0.0,
+            "permanent_delegate": sec.permanent_delegate,
+            "blocking_extensions": (sec.raw_onchain_data or {}).get("blocking_extensions", []),
             "is_honeypot": False,
             "honeypot_risk": False,
         }
@@ -301,7 +301,9 @@ async def build_decision_input_from_db(
         lifecycle_state=token.lifecycle_state if token else "discovered",
         security_findings=sec_dict,
         holder_distribution=holder_dict,
-        deployer_intelligence=None,
+        deployer_intelligence=(
+            await build_deployer_intelligence(session, token, eval_time) if token else None
+        ),
         liquidity_pool=pool_dict,
         market_observations=observations,
         social_intelligence=social_dict,

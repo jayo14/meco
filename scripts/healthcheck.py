@@ -4,6 +4,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
+from solana.rpc.async_api import AsyncClient
 from sqlalchemy import func, select, text
 
 from app.api.state import system_state
@@ -18,7 +19,6 @@ from app.database.models import (
     TokenInvestigation,
 )
 from app.database.session import SessionLocal
-from solana.rpc.async_api import AsyncClient
 
 
 async def run_healthcheck() -> dict:
@@ -125,7 +125,7 @@ async def run_healthcheck() -> dict:
     except Exception as e:
         status["database"]["ok"] = False
         status["status"] = "unhealthy"
-        status["issues"].append(f"Database error: {str(e)}")
+        status["issues"].append(f"Database error: {e!s}")
 
     # 2. Check Gateway Safety Status
     emergency_on = system_state.paper_engine.risk_gateway.is_emergency_stop_active
@@ -149,7 +149,7 @@ async def run_healthcheck() -> dict:
         status["solana_rpc"]["ok"] = False
         if status["status"] == "healthy":
             status["status"] = "degraded"
-        status["issues"].append(f"Solana RPC error: {str(e)}")
+        status["issues"].append(f"Solana RPC error: {e!s}")
 
     return status
 

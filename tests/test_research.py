@@ -1,12 +1,11 @@
 from datetime import datetime, timezone
+
 import pytest
 
 from app.database.models import MarketObservation, MarketPairObservation, Signal
 from app.research.anomalies import detect_all_anomalies, filter_usable_signals
 from app.research.audit import (
     build_audit_report,
-    calculate_mean,
-    calculate_median,
 )
 from app.research.features import (
     extract_signal_features,
@@ -14,12 +13,8 @@ from app.research.features import (
     spearman_rank_correlation,
 )
 from app.research.hypotheses import chronological_split
-from app.research.loader import (
-    group_observations_by_signal,
-    group_pairs_by_signal,
-)
 from app.research.models import ExclusionCriteria
-from app.research.outcomes import aggregate_outcomes, calculate_signal_outcome
+from app.research.outcomes import calculate_signal_outcome
 from app.research.simulation import ExecutionConfig, simulate_paper_trade
 
 
@@ -310,8 +305,9 @@ def test_chronological_split():
 
 @pytest.mark.asyncio
 async def test_wait_and_capture_guards_expired_target(monkeypatch):
-    from unittest.mock import AsyncMock
     from datetime import timedelta
+    from unittest.mock import AsyncMock
+
     from app.market.observer import wait_and_capture
 
     # Signal created 2 hours ago
@@ -408,8 +404,9 @@ def test_cohort_classification_and_partition():
 
 
 def test_derive_pump_bonding_curve():
-    from app.research.onchain import PUMP_PROGRAM_ID, derive_pump_bonding_curve
     from solders.pubkey import Pubkey
+
+    from app.research.onchain import derive_pump_bonding_curve
 
     # Test with standard valid pump mint
     test_mint = "6HEDwKSR1UpV8dJW7sVjFQoh2UnXKCZZCWi8uZVgpump"
@@ -425,6 +422,7 @@ def test_derive_pump_bonding_curve():
 @pytest.mark.asyncio
 async def test_inspect_bonding_curve_state(monkeypatch):
     from unittest.mock import AsyncMock
+
     from app.research.onchain import PUMP_PROGRAM_ID, inspect_bonding_curve_state
 
     mock_client = AsyncMock()
@@ -454,9 +452,9 @@ async def test_inspect_bonding_curve_state(monkeypatch):
 
 def test_presignal_reconstruction_and_cohort():
     from app.research.presignal import (
-        reconstruct_presignal_metrics,
-        analyze_presignal_cohort,
         PreSignalMetrics,
+        analyze_presignal_cohort,
+        reconstruct_presignal_metrics,
     )
 
     t_signal = datetime(2026, 10, 2, 12, 15, 0, tzinfo=timezone.utc)

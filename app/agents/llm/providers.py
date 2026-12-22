@@ -1,10 +1,10 @@
-from abc import ABC, abstractmethod
 import asyncio
-from datetime import datetime, timezone
 import json
 import logging
 import re
 import time
+from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 from typing import Any, TypeVar
 
 import httpx
@@ -17,12 +17,14 @@ logger = logging.getLogger("meco.agents.llm.providers")
 T = TypeVar("T", bound=BaseModel)
 
 
-def _redact_key(key: str | None) -> str:
-    if not key:
-        return "[NONE]"
-    if len(key) <= 8:
-        return "***"
-    return f"{key[:4]}...{key[-4:]}"
+def extract_json_object(text: str) -> Any:
+    """The first JSON object in a reply that may include reasoning, prose or code fences."""
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL)
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("No JSON object in model reply")
+    value, _end = json.JSONDecoder().raw_decode(text[start:])
+    return value
 
 
 class BaseLLMProvider(ABC):
@@ -39,6 +41,22 @@ class BaseLLMProvider(ABC):
         model_override: str | None = None,
     ) -> LLMResponse[T]:
         pass
+
+
+class DisabledLLMProvider(BaseLLMProvider):
+    """Used when no model is configured: agents fall back to their deterministic checks."""
+
+    async def generate_structured(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        response_schema: type[T],
+        prompt_version: str,
+        model_override: str | None = None,
+    ) -> LLMResponse[T]:
+        return LLMResponse[T](
+            error="No LLM configured", provider="none", prompt_version=prompt_version
+        )
 
 
 class MockLLMProvider(BaseLLMProvider):
@@ -199,14 +217,7 @@ class OpenAILikeProvider(BaseLLMProvider):
                     # Estimate cost: approx $0.15/1M input, $0.60/1M output for gpt-4o-mini
                     est_cost = (prompt_tokens * 0.00000015) + (completion_tokens * 0.0000006)
 
-                    # Extract JSON if enclosed in markdown
-                    json_text = raw_content.strip()
-                    if json_text.startswith("```"):
-                        json_match = re.search(r"```(?:json)?(.*?)```", json_text, re.DOTALL)
-                        if json_match:
-                            json_text = json_match.group(1).strip()
-
-                    parsed_dict = json.loads(json_text)
+                    parsed_dict = extract_json_object(raw_content)
                     parsed_obj = response_schema.model_validate(parsed_dict)
 
                     duration_ms = int((time.perf_counter() - start) * 1000)
@@ -227,8 +238,14 @@ class OpenAILikeProvider(BaseLLMProvider):
 
             except Exception as exc:
                 last_error = exc
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                # Many open-weight hosts reject JSON mode: drop it and ask again.
+                if status == 400 and payload.pop("response_format", None):
+                    continue
+                if status is not None and 400 <= status < 500 and status != 429:
+                    break  # a bad key or model name will not fix itself
                 logger.warning(
-                    f"LLM request error ({type(exc).__name__}) with key {_redact_key(api_key)}, "
+                    f"LLM request error ({type(exc).__name__}), "
                     f"attempt {retries + 1}/{self.config.max_retries + 1}: {exc}"
                 )
                 if retries < self.config.max_retries:
@@ -242,7 +259,7 @@ class OpenAILikeProvider(BaseLLMProvider):
         return LLMResponse[T](
             parsed=None,
             raw_text="",
-            error=f"{type(last_error).__name__}: {str(last_error)}",
+            error=f"{type(last_error).__name__}: {last_error!s}",
             model=model,
             provider=self.config.provider,
             prompt_version=prompt_version,

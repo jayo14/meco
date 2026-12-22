@@ -149,7 +149,7 @@ class BaseDiscoveryAdapter:
                 delay = self.reconnect_min_delay
             except asyncio.CancelledError:
                 break
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 self.mark_disconnected()
                 await self.emit_error(exc)
                 logger.warning(

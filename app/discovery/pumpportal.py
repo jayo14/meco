@@ -161,7 +161,7 @@ class PumpPortalDiscoveryAdapter(BaseDiscoveryAdapter):
                     event = parse_pumpportal_message(message, received_at=received_at)
                     if event is not None:
                         await self.emit_event(event)
-                except Exception as parse_err:  # noqa: BLE001
+                except Exception as parse_err:
                     logger.warning("Error processing PumpPortal message: %s", parse_err)
                     self.health.invalid_events += 1
 

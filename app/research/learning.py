@@ -10,12 +10,10 @@ Diagnoses error modes:
 - Calibration Analysis (observed win rate vs predicted probability deciles).
 """
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any
 
 from app.research.dataset import PointInTimeFeatures
-from app.trading.models import PaperPosition, PositionStatus
+from app.trading.models import PaperPosition
 
 
 @dataclass

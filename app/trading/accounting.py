@@ -4,10 +4,9 @@ Guarantees strict financial precision without floating point inaccuracies.
 Enforces double-entry balance reconciliation and tracking of capital reservations,
 realised/unrealised PnL, drawdowns, and portfolio exposures.
 """
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
 import logging
-from typing import Any
+from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 
 from app.trading.models import PaperPosition, PortfolioSnapshot, PositionStatus
 
@@ -17,7 +16,7 @@ USD_PRECISION = Decimal("0.01")
 TOKEN_PRECISION = Decimal("0.00000001")
 
 
-def quantize_usd(value: Decimal | float | int | str) -> Decimal:
+def quantize_usd(value: Decimal | float | str) -> Decimal:
     """Format decimal to standard USD 2-decimal precision."""
     if not isinstance(value, Decimal):
         value = Decimal(str(value))
@@ -37,6 +36,7 @@ class PortfolioAccount:
         self.total_fees_paid: Decimal = Decimal("0.00")
         self.peak_equity: Decimal = self.starting_capital
         self.daily_realised_pnl: dict[str, Decimal] = {}  # YYYY-MM-DD -> pnl
+        self.daily_spend: dict[str, Decimal] = {}  # YYYY-MM-DD -> spent on entries
 
     def reserve_capital(self, amount: Decimal) -> bool:
         """
@@ -59,6 +59,24 @@ class PortfolioAccount:
         release_amount = min(self.reserved_capital, amount)
         self.reserved_capital = quantize_usd(self.reserved_capital - release_amount)
         self.available_capital = quantize_usd(self.available_capital + release_amount)
+
+    def sync_cash(self, available: Decimal) -> None:
+        """
+        Make available cash match what the wallet really holds. The difference (a deposit, a
+        withdrawal, or the price of SOL moving) is neither profit nor loss.
+        """
+        delta = quantize_usd(available) - self.available_capital - self.reserved_capital
+        self.available_capital += delta
+        self.starting_capital += delta
+        self.peak_equity += delta
+
+    def record_spend(self, amount: Decimal, as_of: datetime | None = None) -> None:
+        day = (as_of or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+        self.daily_spend[day] = self.daily_spend.get(day, Decimal("0.00")) + quantize_usd(amount)
+
+    def get_daily_spend(self, as_of: datetime | None = None) -> Decimal:
+        day = (as_of or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+        return self.daily_spend.get(day, Decimal("0.00"))
 
     def commit_entry(self, amount_committed: Decimal, fee: Decimal) -> None:
         """
@@ -130,8 +148,7 @@ class PortfolioAccount:
         equity = quantize_usd(self.available_capital + self.reserved_capital + open_val)
 
         # Update high watermark peak equity
-        if equity > self.peak_equity:
-            self.peak_equity = equity
+        self.peak_equity = max(self.peak_equity, equity)
 
         return equity
 

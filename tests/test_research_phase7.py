@@ -16,6 +16,7 @@ Validates all Section 10 acceptance criteria:
 """
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+
 import pytest
 
 from app.research import (
@@ -32,14 +33,11 @@ from app.research import (
     PerformanceEvaluator,
     PointInTimeDatasetBuilder,
     PointInTimeFeatures,
-    PromotionGateCriteria,
     PromotionStatus,
-    RandomBaseline,
     RandomForestModel,
     TargetLabelComputer,
 )
 from app.trading.models import ExitConditions, ExitReason, PaperPosition, PositionStatus
-
 
 # ==============================================================================
 # 1. Point-In-Time Dataset Construction & Reproducibility Tests
@@ -350,12 +348,12 @@ def test_backtest_execution_friction_and_exits():
 
     # Check friction was debited
     assert result.total_fees_paid_usd > 0.0
-    winner_trade = [t for t in result.completed_trades if t.token_mint == "WinnerMint"][0]
+    winner_trade = next(t for t in result.completed_trades if t.token_mint == "WinnerMint")
     assert winner_trade.exit_reason == "take_profit"
     assert winner_trade.executed_entry_price > 0.010  # Slippage + impact pushed entry price higher
     assert winner_trade.net_pnl_usd > 0.0
 
-    loser_trade = [t for t in result.completed_trades if t.token_mint == "LoserMint"][0]
+    loser_trade = next(t for t in result.completed_trades if t.token_mint == "LoserMint")
     assert loser_trade.exit_reason == "stop_loss"
     assert loser_trade.net_pnl_usd < 0.0
 

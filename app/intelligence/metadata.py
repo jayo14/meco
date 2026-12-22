@@ -126,7 +126,7 @@ async def fetch_offchain_metadata(
         return None, "fetch_timeout"
     except httpx.RequestError as exc:
         return None, f"request_error_{type(exc).__name__}"
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return None, f"json_parse_error_{type(exc).__name__}"
 
 

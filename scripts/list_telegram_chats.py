@@ -5,7 +5,6 @@ from telethon import TelegramClient
 
 from app.config.settings import get_settings
 
-
 logging.basicConfig(
     format="[%(levelname)s %(asctime)s] %(name)s: %(message)s",
     level=logging.INFO,

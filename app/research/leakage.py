@@ -11,8 +11,7 @@ Implements:
    - Overlapping forward horizon contamination.
 """
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from datetime import datetime, timedelta
 
 from app.research.dataset import PointInTimeFeatures
 from app.research.labels import TargetLabels
@@ -71,7 +70,7 @@ class DataLeakageGuard:
 
         # Sort strictly by timestamp
         indexed_records = sorted(
-            list(enumerate(records)),
+            enumerate(records),
             key=lambda x: (x[1].timestamp, x[1].token_mint),
         )
 

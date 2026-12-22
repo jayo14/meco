@@ -4,9 +4,9 @@ Real-Time Server-Sent Events (SSE) Streaming Route for Meco Dashboard (Phase 8).
 Streams live discovery ticks, paper position mark prices, and system status updates.
 """
 import asyncio
-from datetime import datetime, timezone
 import json
-from typing import Optional
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 
@@ -15,7 +15,7 @@ from app.api.state import system_state
 router = APIRouter(prefix="/stream", tags=["Real-Time Stream"])
 
 
-async def event_generator(limit: Optional[int] = None):
+async def event_generator(limit: int | None = None):
     """Generates periodic real-time state telemetry chunks for the dashboard."""
     # Send initial connected handshake event
     yield f"event: connected\ndata: {json.dumps({'status': 'connected'})}\n\n"
@@ -47,6 +47,6 @@ async def event_generator(limit: Optional[int] = None):
 
 
 @router.get("/events")
-async def stream_live_events(limit: Optional[int] = Query(None, description="Optional max events before terminating stream")):
+async def stream_live_events(limit: int | None = Query(None, description="Optional max events before terminating stream")):
     """SSE endpoint consumed by the frontend dashboard TanStack query / event listener."""
     return StreamingResponse(event_generator(limit=limit), media_type="text/event-stream")

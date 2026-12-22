@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
@@ -28,23 +29,48 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.llm.client import LLMClient
+from app.agents.llm.models import LLMConfig
 from app.agents.models import TokenInvestigationRequest
 from app.agents.orchestrator import AgentOrchestrator
-from app.database.models import EnrichmentTask, Token, TokenDecisionRecord
+from app.agents.review import TradeReview, TradeReviewer
+from app.database.models import (
+    EnrichmentTask,
+    Token,
+    TokenDecisionRecord,
+    TradeReviewRecord,
+)
 from app.decision.bridge import build_decision_input_from_db
 from app.decision.engine import DecisionEngine
 from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisionResult
 from app.intelligence.lifecycle import TokenLifecycleState
 from app.intelligence.liquidity import capture_token_liquidity_snapshot
+from app.learning.service import Learner
 from app.market.dexscreener import MarketPair, get_token_pairs
 from app.market.snapshot import select_primary_pair
+from app.trading.accounting import quantize_usd
 from app.trading.engine import PaperTradingEngine
-from app.trading.models import PaperOrder, PaperPosition, ProposalStatus
+from app.trading.live import LiveVenue
+from app.trading.models import (
+    ExecutionResult,
+    ExitReason,
+    OrderSide,
+    PaperOrder,
+    PaperPosition,
+    ProposalStatus,
+    TradeProposal,
+)
 from app.trading.persistence import PersistenceManager
+from app.trading.route_check import RouteVerdict
 
 logger = logging.getLogger("meco.pipeline")
 
+SELL_RETRY_SECONDS = 30.0
+# Practice assumes a large account. A real wallet starts small; below this, fees dominate.
+LIVE_MIN_TRADE_USD = Decimal(2)
+
 PairsFetcher = Callable[[str], Awaitable[list[MarketPair]]]
+RouteCheck = Callable[[str], Awaitable[RouteVerdict]]
 
 # Lifecycle states in which a token has a live pool worth deciding on.
 _DECIDABLE_STATES = (
@@ -56,7 +82,7 @@ _DECIDABLE_STATES = (
 @dataclass
 class PipelineConfig:
     decision_interval: float = 10.0
-    monitor_interval: float = 15.0
+    monitor_interval: float = 2.0
     snapshot_interval: float = 300.0
     batch_size: int = 5
     max_token_age_seconds: int = 6 * 3600
@@ -64,7 +90,7 @@ class PipelineConfig:
     # Refresh the stored market snapshot if it is older than this before deciding.
     snapshot_max_age_seconds: float = 45.0
     # Consecutive "this token has no pool at all" answers before a position is written off.
-    dead_pool_ticks: int = 3
+    dead_pool_ticks: int = 20  # about 40s at the default monitor interval
     enable_trading: bool = True
     strategies: tuple[str, ...] = ("momentum_breakout", "liquidity_surge")
 
@@ -90,7 +116,7 @@ def _to_decimal(value: Any) -> Decimal | None:
         return None
     try:
         d = Decimal(str(value))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     return d if d.is_finite() else None
 
@@ -108,13 +134,35 @@ class TradingPipeline:
         agent_orchestrator: AgentOrchestrator | None = None,
         pairs_fetcher: PairsFetcher = get_token_pairs,
         config: PipelineConfig | None = None,
+        route_check: RouteCheck | None = None,
+        reviewer: TradeReviewer | None = None,
+        venue: LiveVenue | None = None,
+        learner: Learner | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.engine = engine
         self.state = state  # MecoSystemState (pause flags, active strategies, event log)
         self.decision_engine = decision_engine or DecisionEngine()
-        self.agents = agent_orchestrator or AgentOrchestrator()
+        # Fast path: rules only. A model must never sit between a signal and an order.
+        self.agents = agent_orchestrator or AgentOrchestrator(
+            llm_client=LLMClient(LLMConfig(provider="none"))
+        )
+        self.reviewer = reviewer
+        self.learner = learner
+        # With a venue, orders are real; without one they are simulated by the engine.
+        self.venue = venue
+        engine.live = venue is not None
+        if venue is not None:
+            engine.sizer.config.min_position_size_usd = LIVE_MIN_TRADE_USD
+        self._signer_stopped: bool | None = None  # as last told to the signer
+        self._in_flight = 0  # real swaps whose outcome is not yet in the ledger
+        self._selling: set[str] = set()
+        self._retry_sell_at: dict[str, float] = {}
+        self._reviews: set[asyncio.Task] = set()
+        self.notify: Callable[[str], None] = lambda _text: None  # trade reports (Telegram)
+        self._ruled_at_entry: set[str] = set()  # decision ids
         self.fetch_pairs = pairs_fetcher
+        self.route_check = route_check
         self.config = config or PipelineConfig()
         self.stats = PipelineStats()
         self._tasks: list[asyncio.Task] = []
@@ -131,6 +179,8 @@ class TradingPipeline:
             logger.info("Pipeline recovery: %d open paper positions restored.", restored)
         async with self.session_factory() as session:
             await self.agents.recover_in_progress_investigations(session)
+        if self.venue is not None:
+            await self._reconcile_with_chain()
 
     async def start(self) -> None:
         if self._running:
@@ -142,6 +192,11 @@ class TradingPipeline:
             asyncio.create_task(self._loop(self.run_monitor_cycle, self.config.monitor_interval, "monitor")),
             asyncio.create_task(self._loop(self.snapshot_portfolio, self.config.snapshot_interval, "snapshot")),
         ]
+        if self.learner is not None:
+            self._tasks += [
+                asyncio.create_task(self._loop(self.learner.track, 30.0, "outcomes")),
+                asyncio.create_task(self._loop(self.learner.refresh, 900.0, "training")),
+            ]
         logger.info(
             "Trading pipeline started (trading=%s, strategies=%s).",
             self.config.enable_trading,
@@ -155,12 +210,15 @@ class TradingPipeline:
         for t in self._tasks:
             try:
                 await t
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            except (asyncio.CancelledError, Exception):
                 pass
         self._tasks = []
+        for review in list(self._reviews):
+            review.cancel()
+        await asyncio.gather(*self._reviews, return_exceptions=True)
         try:
             await self.snapshot_portfolio()  # final ledger checkpoint
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("Final portfolio snapshot failed")
         logger.info("Trading pipeline stopped.")
 
@@ -170,7 +228,7 @@ class TradingPipeline:
                 await fn()
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 self._record_error(f"{name} loop: {exc}")
                 logger.exception("Pipeline %s loop error", name)
             await asyncio.sleep(interval)
@@ -248,7 +306,7 @@ class TradingPipeline:
                 evaluated.append(mint)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 self._record_error(f"evaluating {mint[:10]}…: {exc}")
                 logger.exception("Evaluation failed for %s", mint)
         return evaluated
@@ -287,14 +345,105 @@ class TradingPipeline:
         self.stats.decisions_by_outcome[key] = self.stats.decisions_by_outcome.get(key, 0) + 1
         self._log("INFO", f"Decision {key} for {mint[:10]}… (confidence {decision.confidence:.2f})")
 
+        blocked = await self._record_for_learning(token_input, decision)
+
         # 3. Paper trade only on a candidate outcome
-        if (
+        if blocked:
+            self._log("INFO", f"Skipped {mint[:10]}…: calls like this have lost money.")
+        elif (
             decision.outcome == DecisionOutcome.PAPER_TRADE_CANDIDATE
             and self.config.enable_trading
             and not self._trading_paused()
         ):
-            await self.try_enter(decision, token_input)
+            await self._enter_with_review(decision, token_input)
         return decision
+
+    async def _record_for_learning(
+        self, token_input: TokenDecisionInput, decision: TokenDecisionResult
+    ) -> bool:
+        """True if the learned filter blocks this buy. A fault here never stops trading."""
+        if self.learner is None:
+            return False
+        try:
+            return await self.learner.observe(token_input, decision)
+        except Exception as exc:
+            self._record_error(f"learning from {decision.mint_address[:10]}…: {exc}")
+            logger.exception("Could not record %s for learning", decision.mint_address)
+            return False
+
+    async def _mirror_stop(self) -> None:
+        """
+        Stop, wherever it came from, also stops the signer buying. It still sells. A failed call
+        is retried on the next tick.
+        """
+        if self.venue is None:
+            return
+        stopped = self.engine.risk_gateway.is_emergency_stop_active
+        if stopped != self._signer_stopped:
+            await self.venue.set_stopped(stopped)
+            self._signer_stopped = stopped
+
+    # ------------------------------------------------------------------ slow path
+
+    async def _enter_with_review(
+        self, decision: TokenDecisionResult, token_input: TokenDecisionInput
+    ) -> None:
+        """Enter on the rules; the models review alongside and may only block or reduce."""
+        if self.reviewer is None:
+            await self.try_enter(decision, token_input)
+            return
+        review = asyncio.create_task(self.reviewer.review(decision, token_input))
+        opened = await self.try_enter(decision, token_input, review)
+        follow_up = asyncio.create_task(self._follow_up(review, decision, opened))
+        self._reviews.add(follow_up)
+        follow_up.add_done_callback(self._reviews.discard)
+
+    async def drain_reviews(self) -> None:
+        """Wait for outstanding reviews to finish and be applied."""
+        await asyncio.gather(*self._reviews, return_exceptions=True)
+
+    async def _follow_up(
+        self,
+        review: asyncio.Task,
+        decision: TokenDecisionResult,
+        opened: list[PaperPosition],
+    ) -> None:
+        try:
+            ruling: TradeReview | None = await review
+            if ruling is None:
+                return
+            mint = decision.mint_address
+            applied_to = "none"
+            if decision.decision_id in self._ruled_at_entry:
+                self._ruled_at_entry.discard(decision.decision_id)
+                applied_to = "entry"
+            elif ruling.action != "proceed":
+                veto = ruling.action == "veto"
+                reason = ExitReason.REVIEW_VETO if veto else ExitReason.REVIEW_SHRINK
+                fraction = Decimal(1) - Decimal(str(ruling.size_fraction))
+                for position in opened:
+                    if await self._sell(position.position_id, reason, fraction):
+                        applied_to = "position"
+            async with self.session_factory() as session, session.begin():
+                session.add(
+                    TradeReviewRecord(
+                        decision_id=decision.decision_id,
+                        mint_address=mint,
+                        action=ruling.action,
+                        size_fraction=ruling.size_fraction,
+                        reason=ruling.reason,
+                        opinions=ruling.opinions,
+                        model=ruling.model,
+                        tokens_used=ruling.tokens_used,
+                        applied_to=applied_to,
+                    )
+                )
+            self._log("INFO", f"Review of {mint[:10]}…: {ruling.action} ({ruling.reason[:120]})")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._record_error(f"review of {decision.mint_address[:10]}…: {exc}")
+            logger.exception("Trade review failed for %s", decision.mint_address)
 
     async def _refresh_snapshot_if_stale(self, session: AsyncSession, token: Token) -> None:
         from app.database.models import TokenMarketSnapshot
@@ -314,7 +463,7 @@ class TradingPipeline:
             return
         try:
             pairs = await self.fetch_pairs(token.mint_address)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Snapshot refresh failed for %s: %s", token.mint_address, exc)
             return
         await capture_token_liquidity_snapshot(session, token=token, pairs_override=pairs)
@@ -352,7 +501,12 @@ class TradingPipeline:
     def _has_open_position(self, mint: str) -> bool:
         return any(p.mint_address == mint for p in self.engine.position_manager.all_active_positions())
 
-    async def try_enter(self, decision: TokenDecisionResult, token_input: TokenDecisionInput) -> list[PaperPosition]:
+    async def try_enter(
+        self,
+        decision: TokenDecisionResult,
+        token_input: TokenDecisionInput,
+        review: asyncio.Task | None = None,
+    ) -> list[PaperPosition]:
         mint = decision.mint_address
         if self._has_open_position(mint):
             return []
@@ -360,7 +514,7 @@ class TradingPipeline:
         # Fresh quote or no trade.
         try:
             pairs = await self.fetch_pairs(mint)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._log("WARNING", f"Skipped entry on {mint[:10]}…: price fetch failed ({exc})")
             return []
         primary = select_primary_pair(pairs)
@@ -369,6 +523,22 @@ class TradingPipeline:
         if primary is None or not price or price <= 0 or not liquidity or liquidity <= 0:
             self._log("WARNING", f"Skipped entry on {mint[:10]}…: no tradable pool at execution time")
             return []
+
+        if self.route_check is not None:
+            verdict = await self.route_check(mint)
+            if not verdict.ok:
+                self._log("WARNING", f"Skipped entry on {mint[:10]}…: {verdict.reason}")
+                return []
+
+        # A ruling that is already in applies before any money moves.
+        size_share = Decimal(1)
+        if review is not None and review.done() and review.exception() is None:
+            ruling = review.result()
+            if ruling is not None and ruling.action != "proceed":
+                self._ruled_at_entry.add(decision.decision_id)
+                if ruling.action == "veto":
+                    return []
+                size_share = Decimal(str(ruling.size_fraction))
 
         opened: list[PaperPosition] = []
         now = datetime.now(timezone.utc)
@@ -381,19 +551,25 @@ class TradingPipeline:
             if proposal is None:
                 continue
             self.stats.proposals_created += 1
+            proposal.proposed_position_size_usd = quantize_usd(
+                proposal.proposed_position_size_usd * size_share
+            )
             async with self.session_factory() as session:
                 await PersistenceManager.save_proposal(session, proposal)
 
             if proposal.status != ProposalStatus.PENDING:
                 continue
 
-            position = self.engine.execute_proposal(
-                proposal_id=proposal.proposal_id,
-                pool_liquidity_usd=liquidity,
-                displayed_spot_price=price,
-                dex_id=primary.dex_id or "raydium",
-                as_of=datetime.now(timezone.utc),
-            )
+            if self.venue is None:
+                position = self.engine.execute_proposal(
+                    proposal_id=proposal.proposal_id,
+                    pool_liquidity_usd=liquidity,
+                    displayed_spot_price=price,
+                    dex_id=primary.dex_id or "raydium",
+                    as_of=datetime.now(timezone.utc),
+                )
+            else:
+                position = await self._enter_live(proposal, liquidity)
             async with self.session_factory() as session:
                 await PersistenceManager.save_proposal(session, proposal)  # final status
                 if position is not None:
@@ -403,16 +579,110 @@ class TradingPipeline:
                 self.stats.positions_opened += 1
                 self._log(
                     "INFO",
-                    f"PAPER ENTRY {strategy_id} {mint[:10]}… ${position.capital_committed} @ {position.entry_price}",
+                    f"{self._mode} ENTRY {strategy_id} {mint[:10]}… "
+                    f"${position.capital_committed} @ {position.entry_price}",
                 )
+            if self.venue is not None and proposal.status != ProposalStatus.REJECTED:
+                break  # one real buy attempt per signal: its outcome may still be on the way
         if opened:
             await self.snapshot_portfolio()
+        for position in opened:
+            self.notify(f"{self._mode} BUY ${position.capital_committed} of {position.mint_address}")
         return opened
+
+    async def _enter_live(
+        self, proposal: TradeProposal, liquidity: Decimal
+    ) -> PaperPosition | None:
+        await self._sync_cash()
+        proposal.proposed_position_size_usd = min(
+            proposal.proposed_position_size_usd, await self.venue.max_buy_usd()
+        )
+        now = datetime.now(timezone.utc)
+        if proposal.proposed_position_size_usd < LIVE_MIN_TRADE_USD:
+            self._log("WARNING", "Skipped a buy: the wallet or its limits leave too little to trade.")
+            return None
+        if self.engine.approve_entry(proposal.proposal_id, liquidity, now) is None:
+            return None
+        # Saved before anything is sent, so a crash cannot lose track of the money.
+        proposal.status = ProposalStatus.SUBMITTED
+        async with self.session_factory() as session:
+            await PersistenceManager.save_proposal(session, proposal)
+        self._in_flight += 1
+        try:
+            fill = await self.venue.buy(proposal.mint_address, proposal.proposed_position_size_usd)
+            position = self.engine.settle_entry(proposal, fill, liquidity, datetime.now(timezone.utc))
+        finally:
+            self._in_flight -= 1
+        if fill.outcome_unknown:
+            # Left as submitted: the next start checks the chain for it.
+            proposal.status = ProposalStatus.SUBMITTED
+            self.notify(
+                f"A real buy of {proposal.mint_address} was sent but its result is unknown. "
+                "Restart Miko to check the wallet."
+            )
+        if position is None:
+            self._log("WARNING", f"Buy failed for {proposal.mint_address[:10]}…: {fill.failure_reason}")
+        return position
+
+    async def _sync_cash(self) -> None:
+        """Match the ledger's cash to the wallet, when no swap is half recorded."""
+        if self.venue is None or self._in_flight:
+            return
+        value = await self.venue.wallet_usd()
+        if not self._in_flight:
+            self.engine.account.sync_cash(value)
+
+    async def _reconcile_with_chain(self) -> None:
+        """After a restart the wallet is the truth: correct the database to match it."""
+        held = await self.venue.holdings()
+        positions = self.engine.position_manager.all_active_positions()
+        for position in positions:
+            if position.mint_address in held:
+                continue
+            self._log("CRITICAL", f"{position.mint_address[:10]}… is no longer in the wallet.")
+            await self._record_write_off(position.position_id)
+
+        async with self.session_factory() as session:
+            submitted = await PersistenceManager.submitted_proposals(session)
+        known = {p.mint_address for p in positions}
+        for proposal in submitted:
+            arrived = proposal.mint_address in held - known
+            position = None
+            if arrived:
+                units, decimals = await self.venue.token_balance(proposal.mint_address)
+                position = self.engine.adopt_position(
+                    proposal, Decimal(units) / Decimal(10) ** decimals
+                )
+                known.add(proposal.mint_address)
+                self._log("WARNING", f"Recovered an unrecorded buy of {proposal.mint_address[:10]}…")
+            proposal.status = ProposalStatus.EXECUTED if arrived else ProposalStatus.FAILED
+            async with self.session_factory() as session:
+                await PersistenceManager.save_proposal(session, proposal)
+                if position is not None:
+                    await PersistenceManager.save_position(session, position)
+        for mint in held - known:
+            self._log("CRITICAL", f"The wallet holds {mint} with no record of it.")
+
+    async def _record_write_off(self, position_id: str) -> None:
+        fill = ExecutionResult(
+            success=True,
+            side=OrderSide.SELL,
+            requested_size_usd=Decimal(0),
+            requested_price=Decimal(0),
+        )
+        result = self.engine.record_sale(position_id, fill, Decimal(1), ExitReason.MISSING_FROM_WALLET)
+        if result is None:
+            return
+        position, order = result
+        async with self.session_factory() as session:
+            await PersistenceManager.save_position(session, position)
+            await PersistenceManager.save_order(session, order)
 
     # ------------------------------------------------------------------ monitoring
 
     async def run_monitor_cycle(self) -> list[PaperOrder]:
         """Mark open positions to market and execute any triggered exits."""
+        await self._mirror_stop()
         positions = self.engine.position_manager.all_active_positions()
         if not positions:
             self.stats.last_monitor_at = datetime.now(timezone.utc)
@@ -421,12 +691,14 @@ class TradingPipeline:
         mint_set = sorted({p.mint_address for p in positions})
         prices: dict[str, Decimal] = {}
         liquidities: dict[str, Decimal] = {}
-        for mint in mint_set:
-            try:
-                pairs = await self.fetch_pairs(mint)
-            except Exception as exc:  # noqa: BLE001
+        # Concurrently, so one slow answer does not delay every other position's exit.
+        results = await asyncio.gather(
+            *(self.fetch_pairs(mint) for mint in mint_set), return_exceptions=True
+        )
+        for mint, pairs in zip(mint_set, results, strict=True):
+            if isinstance(pairs, BaseException):
                 # Transient failure: keep last mark, do NOT treat as a rug.
-                logger.warning("Monitor fetch failed for %s: %s", mint, exc)
+                logger.warning("Monitor fetch failed for %s: %s", mint, pairs)
                 continue
             primary = select_primary_pair(pairs)
             price = _to_decimal(primary.price_usd) if primary else None
@@ -435,15 +707,17 @@ class TradingPipeline:
                 n = self._dead_pool_counts.get(mint, 0) + 1
                 self._dead_pool_counts[mint] = n
                 if n >= self.config.dead_pool_ticks:
-                    prices[mint] = Decimal("0")
-                    liquidities[mint] = Decimal("0")
+                    prices[mint] = Decimal(0)
+                    liquidities[mint] = Decimal(0)
                     self._log("CRITICAL", f"No pool found for {mint[:10]}… x{n}: treating position as rugged.")
                 continue
             self._dead_pool_counts.pop(mint, None)
             prices[mint] = price
-            liquidities[mint] = liq or Decimal("0")
+            liquidities[mint] = liq or Decimal(0)
 
         risk_flags = await self._risk_flags(mint_set)
+        if self.venue is not None:
+            return await self._run_live_exits(prices, liquidities, risk_flags)
         before_open = {p.position_id for p in positions}
         orders = self.engine.evaluate_market_tick(
             mark_prices=prices,
@@ -457,6 +731,7 @@ class TradingPipeline:
             for pos in by_id.values():
                 await PersistenceManager.save_position(session, pos)
             for order in orders:
+                self._report_sale(order)
                 await PersistenceManager.save_order(session, order)
         closed_now = [
             p for p in by_id.values() if p.position_id in before_open and p.status.value == "closed"
@@ -473,6 +748,25 @@ class TradingPipeline:
         self.stats.last_monitor_at = datetime.now(timezone.utc)
         return orders
 
+    async def _run_live_exits(
+        self,
+        prices: dict[str, Decimal],
+        liquidities: dict[str, Decimal],
+        risk_flags: dict[str, bool],
+    ) -> list[PaperOrder]:
+        due = self.engine.position_manager.due_exits(prices, liquidities, risk_flags)
+        sold = await asyncio.gather(
+            *(
+                self._sell(position.position_id, signal.reason, signal.fraction)
+                for position, signal, _, _ in due
+            )
+        )
+        async with self.session_factory() as session:  # keep the marks and peaks
+            for position in self.engine.position_manager.all_active_positions():
+                await PersistenceManager.save_position(session, position)
+        self.stats.last_monitor_at = datetime.now(timezone.utc)
+        return [result[1] for result in sold if result is not None]
+
     async def _risk_flags(self, mints: list[str]) -> dict[str, bool]:
         async with self.session_factory() as session:
             rows = (
@@ -485,6 +779,10 @@ class TradingPipeline:
     # ------------------------------------------------------------------ ledger
 
     async def snapshot_portfolio(self) -> None:
+        try:
+            await self._sync_cash()
+        except Exception as exc:
+            logger.warning("Could not read the wallet balance: %s", type(exc).__name__)
         async with self._persist_lock:
             snap = self.engine.get_portfolio_snapshot()
             async with self.session_factory() as session:
@@ -505,30 +803,78 @@ class TradingPipeline:
             return None
         return await self.evaluate_token(token.id, mint)
 
+    @property
+    def _mode(self) -> str:
+        return "Practice" if self.venue is None else "REAL"
+
+    def _report_sale(self, order: PaperOrder) -> None:
+        reason = str((order.details or {}).get("reason", "exit")).replace("_", " ")
+        self.notify(
+            f"{self._mode} SELL ({reason}) ${order.executed_size_usd} of {order.mint_address}"
+        )
+
     async def close_position_now(self, position_id: str) -> tuple[PaperPosition, PaperOrder] | None:
-        """Operator manual exit at a fresh mark; ledger and DB are updated consistently."""
+        """Operator manual exit."""
+        return await self._sell(position_id, ExitReason.MANUAL_EXIT)
+
+    async def _sell(
+        self, position_id: str, reason: ExitReason, fraction: Decimal = Decimal(1)
+    ) -> tuple[PaperPosition, PaperOrder] | None:
+        """Sell at a fresh mark; ledger and DB are updated consistently."""
         pos = self.engine.position_manager.open_positions.get(position_id)
         if pos is None:
             return None
-        price: Decimal = pos.current_mark_price
-        liq: Decimal | None = None
-        try:
-            primary = select_primary_pair(await self.fetch_pairs(pos.mint_address))
-            if primary is not None:
-                price = _to_decimal(primary.price_usd) or price
-                liq = _to_decimal(primary.liquidity_usd)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Manual close using last mark (fetch failed): %s", exc)
-        result = self.engine.close_position_manually(position_id, price, liq)
+        if self.venue is not None:
+            result = await self._sell_live(pos, reason, fraction)
+        else:
+            price: Decimal = pos.current_mark_price
+            liq: Decimal | None = None
+            try:
+                primary = select_primary_pair(await self.fetch_pairs(pos.mint_address))
+                if primary is not None:
+                    price = _to_decimal(primary.price_usd) or price
+                    liq = _to_decimal(primary.liquidity_usd)
+            except Exception as exc:
+                logger.warning("Selling at last mark (fetch failed): %s", exc)
+            result = self.engine.sell_position(
+                position_id, price, liq, fraction=fraction, reason=reason
+            )
         if result is None:
             return None
         position, order = result
+        self._report_sale(order)
         async with self.session_factory() as session:
             await PersistenceManager.save_position(session, position)
             await PersistenceManager.save_order(session, order)
-        self.stats.positions_closed += 1
+        if position.status.value == "closed":
+            self.stats.positions_closed += 1
         await self.snapshot_portfolio()
         return result
+
+    async def _sell_live(
+        self, position: PaperPosition, reason: ExitReason, fraction: Decimal
+    ) -> tuple[PaperPosition, PaperOrder] | None:
+        """One swap per position at a time; a failed sale is retried, never written off."""
+        key = position.position_id
+        automatic = reason is not ExitReason.MANUAL_EXIT
+        if key in self._selling or (automatic and time.monotonic() < self._retry_sell_at.get(key, 0)):
+            return None
+        self._selling.add(key)
+        self._in_flight += 1
+        try:
+            fill = await self.venue.sell(position.mint_address, fraction)
+            if not fill.success:
+                self._retry_sell_at[key] = time.monotonic() + SELL_RETRY_SECONDS
+                self._log(
+                    "CRITICAL",
+                    f"Sell failed for {position.mint_address[:10]}…, will retry: {fill.failure_reason}",
+                )
+                return None
+            self._retry_sell_at.pop(key, None)
+            return self.engine.record_sale(key, fill, fraction, reason)
+        finally:
+            self._selling.discard(key)
+            self._in_flight -= 1
 
 
 async def ensure_enrichment_scheduled(session_factory, orchestrator, max_age_seconds: int = 3600) -> int:

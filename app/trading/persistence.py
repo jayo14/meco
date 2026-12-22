@@ -3,10 +3,9 @@ State Persistence and Restart Recovery Manager for Meco Paper Trading Engine (Ph
 Saves positions, orders, proposals, and portfolio snapshots to the database
 and restores complete in-memory engine state upon process restarts.
 """
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
-import logging
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,8 +28,6 @@ from app.trading.models import (
     PortfolioSnapshot,
     PositionStatus,
     ProposalStatus,
-    StopLossConfig,
-    TakeProfitConfig,
     TradeProposal,
 )
 
@@ -68,6 +65,7 @@ class PersistenceManager:
         if not record:
             record = PaperPositionRecord(
                 id=position.position_id,
+                live=position.live,
                 proposal_id=position.proposal_id,
                 mint_address=position.mint_address,
                 token_id=position.token_id,
@@ -139,6 +137,7 @@ class PersistenceManager:
         if record is None:
             record = PaperProposalRecord(
                 id=proposal.proposal_id,
+                live=proposal.live,
                 mint_address=proposal.mint_address,
                 token_id=proposal.token_id,
                 strategy_id=proposal.strategy_id,
@@ -159,10 +158,42 @@ class PersistenceManager:
         await session.commit()
 
     @classmethod
+    async def submitted_proposals(cls, session: AsyncSession) -> list[TradeProposal]:
+        """Real buys that were sent but never recorded as filled or failed."""
+        rows = await session.execute(
+            select(PaperProposalRecord).where(
+                PaperProposalRecord.live,
+                PaperProposalRecord.status == ProposalStatus.SUBMITTED.value,
+            )
+        )
+        return [
+            TradeProposal(
+                proposal_id=r.id,
+                live=True,
+                mint_address=r.mint_address,
+                token_id=r.token_id,
+                strategy_id=r.strategy_id,
+                strategy_version=r.strategy_version,
+                decision_id=r.decision_id,
+                proposed_entry_price=Decimal(str(r.proposed_entry_price)),
+                proposed_position_size_usd=quantize_usd(Decimal(str(r.proposed_position_size_usd))),
+                expected_slippage_pct=Decimal(str(r.expected_slippage_pct)),
+                max_acceptable_price_impact_pct=Decimal(str(r.max_acceptable_price_impact_pct)),
+                exit_conditions=ExitConditions(**(r.exit_conditions or {})),
+                risk_assessment=r.risk_assessment or {},
+                proposal_timestamp=r.proposal_timestamp,
+                proposal_expiration=r.proposal_expiration,
+                status=ProposalStatus(r.status),
+            )
+            for r in rows.scalars().all()
+        ]
+
+    @classmethod
     async def save_portfolio_snapshot(cls, session: AsyncSession, snapshot: PortfolioSnapshot) -> None:
         """Persist a PortfolioSnapshotRecord."""
         record = PortfolioSnapshotRecord(
             id=snapshot.snapshot_id,
+            live=snapshot.live,
             timestamp=snapshot.timestamp,
             starting_capital=float(snapshot.starting_capital),
             available_capital=float(snapshot.available_capital),
@@ -192,7 +223,12 @@ class PersistenceManager:
         Returns the number of active positions successfully restored.
         """
         # 1. Restore latest Portfolio Snapshot if available
-        snap_stmt = select(PortfolioSnapshotRecord).order_by(PortfolioSnapshotRecord.timestamp.desc()).limit(1)
+        snap_stmt = (
+            select(PortfolioSnapshotRecord)
+            .where(PortfolioSnapshotRecord.live == engine.live)
+            .order_by(PortfolioSnapshotRecord.timestamp.desc())
+            .limit(1)
+        )
         snap_res = await session.execute(snap_stmt)
         latest_snap = snap_res.scalar_one_or_none()
 
@@ -210,6 +246,7 @@ class PersistenceManager:
 
         # 2. Restore all active open positions
         pos_stmt = select(PaperPositionRecord).where(
+            PaperPositionRecord.live == engine.live,
             PaperPositionRecord.status.in_([PositionStatus.OPEN.value, PositionStatus.PARTIALLY_EXITED.value])
         )
         pos_res = await session.execute(pos_stmt)
@@ -246,6 +283,7 @@ class PersistenceManager:
 
             pos = PaperPosition(
                 position_id=rec.id,
+                live=rec.live,
                 proposal_id=rec.proposal_id,
                 mint_address=rec.mint_address,
                 token_id=rec.token_id,
@@ -277,6 +315,7 @@ class PersistenceManager:
         closed_stmt = (
             select(PaperPositionRecord)
             .where(PaperPositionRecord.status == PositionStatus.CLOSED.value)
+            .where(PaperPositionRecord.live == engine.live)
             .order_by(PaperPositionRecord.closed_at.desc())
             .limit(500)
         )
@@ -296,7 +335,7 @@ class PersistenceManager:
                         status=PositionStatus.CLOSED,
                         entry_time=rec.entry_time,
                         entry_price=Decimal(str(rec.entry_price)),
-                        quantity=Decimal("0"),
+                        quantity=Decimal(0),
                         capital_committed=Decimal("0.00"),
                         current_mark_price=Decimal(str(rec.current_mark_price)),
                         unrealised_pnl_usd=Decimal("0.00"),
@@ -314,11 +353,25 @@ class PersistenceManager:
                 )
                 if rec.closed_at and rec.closed_at.strftime("%Y-%m-%d") == today:
                     daily += Decimal(str(rec.realised_pnl_usd)) - Decimal(str(rec.total_fees_paid_usd))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Skipping unreadable closed position %s during recovery: %s", rec.id, exc)
 
         if daily != Decimal("0.00"):
             engine.account.daily_realised_pnl[today] = quantize_usd(daily)
+
+        # The daily spend limit must survive restarts too.
+        midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        spent_stmt = select(PaperProposalRecord.proposed_position_size_usd).where(
+            PaperProposalRecord.status.in_(
+                [ProposalStatus.EXECUTED.value, ProposalStatus.SUBMITTED.value]
+            ),
+            PaperProposalRecord.live == engine.live,
+            PaperProposalRecord.proposal_timestamp >= midnight,
+        )
+        sizes = list((await session.execute(spent_stmt)).scalars().all())
+        engine.account.daily_spend.clear()
+        if sizes:
+            engine.account.record_spend(sum((Decimal(str(v)) for v in sizes), Decimal(0)))
 
         logger.info(f"Restart recovery complete: restored {restored_count} active positions.")
         return restored_count

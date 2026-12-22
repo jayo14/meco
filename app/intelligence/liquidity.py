@@ -51,7 +51,7 @@ async def capture_token_liquidity_snapshot(
     if pairs is None:
         try:
             pairs = await get_token_pairs(token.mint_address)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("DexScreener fetch failed for %s: %s", token.mint_address, exc)
             pairs = []
 

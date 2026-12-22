@@ -3,6 +3,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_, select
+
 from app.database.models import MarketObservation, Signal
 from app.database.observation_repository import save_market_observation
 from app.database.pair_observation_repository import (

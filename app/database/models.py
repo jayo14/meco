@@ -12,6 +12,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -241,6 +243,8 @@ class Token(Base):
     symbol: Mapped[str | None] = mapped_column(String(64))
     decimals: Mapped[int | None] = mapped_column(Integer)
     total_supply: Mapped[int | None] = mapped_column(BigInteger)
+
+    deployer_address: Mapped[str | None] = mapped_column(String(64), index=True)
 
     first_discovered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -1308,6 +1312,7 @@ class PaperPositionRecord(Base):
     __tablename__ = "paper_positions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    live: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     proposal_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
     mint_address: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     token_id: Mapped[int | None] = mapped_column(
@@ -1387,6 +1392,7 @@ class PaperProposalRecord(Base):
     __tablename__ = "paper_proposals"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    live: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     mint_address: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     token_id: Mapped[int | None] = mapped_column(
         ForeignKey("tokens.id", ondelete="CASCADE"),
@@ -1425,6 +1431,7 @@ class PortfolioSnapshotRecord(Base):
     __tablename__ = "portfolio_snapshots"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    live: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
     starting_capital: Mapped[float] = mapped_column(Float, nullable=False)
     available_capital: Mapped[float] = mapped_column(Float, nullable=False)
@@ -1545,3 +1552,68 @@ PaperPositionDB = PaperPositionRecord
 
 
 
+
+
+class OperatorStateRecord(Base):
+    __tablename__ = "operator_state"
+
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class TradeReviewRecord(Base):
+    """A model ruling on an approved trade, kept to measure whether the models help."""
+
+    __tablename__ = "trade_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    decision_id: Mapped[str] = mapped_column(String(36), index=True)
+    mint_address: Mapped[str] = mapped_column(String(64), index=True)
+    action: Mapped[str] = mapped_column(String(8))
+    size_fraction: Mapped[float] = mapped_column(Float)
+    reason: Mapped[str] = mapped_column(Text)
+    opinions: Mapped[dict] = mapped_column(JSON)
+    model: Mapped[str] = mapped_column(String(128))
+    tokens_used: Mapped[int] = mapped_column(Integer)
+    applied_to: Mapped[str] = mapped_column(String(8))  # entry | position | none
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        index=True,
+    )
+
+
+class AuditLogRecord(Base):
+    """Who did what with the owner's money and settings. Rows are only ever added."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(32))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class LearningSample(Base):
+    """A coin as it looked when judged, and what buying it then would have returned."""
+
+    __tablename__ = "learning_samples"
+    __table_args__ = (
+        Index(
+            "ix_learning_samples_waiting",
+            "id",
+            postgresql_where=text("net_return_pct IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mint_address: Mapped[str] = mapped_column(String(64), index=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    entry_price: Mapped[float] = mapped_column(Float)
+    features: Mapped[dict] = mapped_column(JSON)
+    candidate: Mapped[bool] = mapped_column(Boolean)
+    model_id: Mapped[str | None] = mapped_column(String(64))
+    model_approved: Mapped[bool | None] = mapped_column(Boolean)
+    net_return_pct: Mapped[float | None] = mapped_column(Float)

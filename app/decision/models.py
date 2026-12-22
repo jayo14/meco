@@ -1,14 +1,14 @@
 """
 Core data models and contracts for Meco Evidence-Based Decision Engine (Phase 5).
 """
+import uuid
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
-import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agents.base import AgentFinding, AgentOutput, EvidenceItem
+from app.agents.base import AgentOutput, EvidenceItem
 
 
 class DecisionOutcome(str, Enum):

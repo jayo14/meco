@@ -9,8 +9,8 @@ from solders.pubkey import Pubkey
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config.settings import get_settings
 from app.database.models import Token, TokenSecurityProfile
+from app.solana.rpc import rpc_client as open_rpc
 
 logger = logging.getLogger("meco.intelligence.security")
 
@@ -28,6 +28,25 @@ TOKEN_2022_PROGRAM_ID = Pubkey.from_string("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCX
 # [50..82] freeze_authority (32 bytes)
 SPL_MINT_STRUCT_LEN = 82
 
+# Token-2022 pads a mint to the 165-byte token account size, adds one account-type byte,
+# then stores extensions as (u16 type, u16 length, value) entries.
+TOKEN_2022_ACCOUNT_TYPE_OFFSET = 165
+TOKEN_2022_TLV_OFFSET = 166
+_ACCOUNT_TYPE_MINT = 1
+_ACCOUNT_STATE_FROZEN = 2
+
+_EXT_TRANSFER_FEE = 1
+_EXT_DEFAULT_ACCOUNT_STATE = 6
+_EXT_NON_TRANSFERABLE = 9
+_EXT_PERMANENT_DELEGATE = 12
+_EXT_TRANSFER_HOOK = 14
+_EXT_PAUSABLE = 26
+
+# TransferFeeConfig: two authorities (32 each), withheld u64, then older and newer fee
+# (epoch u64, maximum u64, basis points u16).
+_TRANSFER_FEE_BPS_OFFSETS = (88, 106)
+_TRANSFER_FEE_LEN = 108
+
 
 @dataclass
 class DecodedMintSecurity:
@@ -43,6 +62,26 @@ class DecodedMintSecurity:
     has_transfer_fee: bool = False
     transfer_fee_basis_points: int | None = None
     raw_data_len: int = 0
+    # Extensions that can stop a holder from selling.
+    blocking_extensions: tuple[str, ...] = ()
+
+
+def _iter_extensions(data: bytes, owner_program: str):
+    """Yield (type, value) for each Token-2022 mint extension. Raises on a malformed buffer."""
+    if owner_program != str(TOKEN_2022_PROGRAM_ID) or len(data) <= SPL_MINT_STRUCT_LEN:
+        return
+    if len(data) <= TOKEN_2022_ACCOUNT_TYPE_OFFSET or data[TOKEN_2022_ACCOUNT_TYPE_OFFSET] != _ACCOUNT_TYPE_MINT:
+        raise ValueError("not a Token-2022 mint account")
+    offset = TOKEN_2022_TLV_OFFSET
+    while offset + 4 <= len(data):
+        ext_type, ext_len = struct.unpack_from("<HH", data, offset)
+        if ext_type == 0:  # uninitialised padding
+            return
+        offset += 4
+        if offset + ext_len > len(data):
+            raise ValueError("truncated Token-2022 extension")
+        yield ext_type, data[offset : offset + ext_len]
+        offset += ext_len
 
 
 def decode_mint_account_data(
@@ -79,26 +118,23 @@ def decode_mint_account_data(
         has_transfer_fee = False
         transfer_fee_bp = None
 
-        # Inspect Token-2022 TLV Extensions (if account length > 82)
-        if len(data) > SPL_MINT_STRUCT_LEN and prog_str == str(TOKEN_2022_PROGRAM_ID):
-            offset = SPL_MINT_STRUCT_LEN
-            while offset + 4 <= len(data):
-                ext_type, ext_len = struct.unpack_from("<HH", data, offset)
-                offset += 4
-                if offset + ext_len > len(data):
-                    break
-                ext_bytes = data[offset : offset + ext_len]
+        blocking: list[str] = []
 
-                # Type 1 = TransferFeeConfig
-                if ext_type == 1 and len(ext_bytes) >= 12:
-                    transfer_fee_bp = struct.unpack_from("<H", ext_bytes, 8)[0]
-                    has_transfer_fee = transfer_fee_bp > 0
-
-                # Type 13 = PermanentDelegate
-                elif ext_type == 13 and len(ext_bytes) >= 32:
-                    perm_delegate = str(Pubkey(ext_bytes[:32]))
-
-                offset += ext_len
+        for ext_type, value in _iter_extensions(data, prog_str):
+            if ext_type == _EXT_TRANSFER_FEE and len(value) >= _TRANSFER_FEE_LEN:
+                # Either fee can apply depending on the epoch, so assume the higher one.
+                transfer_fee_bp = max(struct.unpack_from("<H", value, o)[0] for o in _TRANSFER_FEE_BPS_OFFSETS)
+                has_transfer_fee = transfer_fee_bp > 0
+            elif ext_type == _EXT_PERMANENT_DELEGATE and any(value[:32]):
+                perm_delegate = str(Pubkey(value[:32]))
+            elif ext_type == _EXT_TRANSFER_HOOK and any(value[32:64]):
+                blocking.append("transfer_hook")
+            elif ext_type == _EXT_NON_TRANSFERABLE:
+                blocking.append("non_transferable")
+            elif ext_type == _EXT_DEFAULT_ACCOUNT_STATE and value[:1] == bytes([_ACCOUNT_STATE_FROZEN]):
+                blocking.append("accounts_frozen_by_default")
+            elif ext_type == _EXT_PAUSABLE:
+                blocking.append("pausable")
 
         return DecodedMintSecurity(
             token_program=prog_str,
@@ -113,8 +149,9 @@ def decode_mint_account_data(
             has_transfer_fee=has_transfer_fee,
             transfer_fee_basis_points=transfer_fee_bp,
             raw_data_len=len(data),
+            blocking_extensions=tuple(blocking),
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Failed decoding mint account bytes: %s", exc)
         return None
 
@@ -182,6 +219,17 @@ def calculate_security_score(
             })
             verified_facts.append(f"Transfer fee of {fee_pct}% enabled")
 
+    # 5. Extensions that can block selling (Critical)
+    for extension in sec.blocking_extensions:
+        score += 50.0
+        risk_factors.append({
+            "factor": extension,
+            "severity": "critical",
+            "confidence": 1.0,
+            "evidence": f"Token-2022 extension can block selling: {extension}",
+        })
+        verified_facts.append(f"Token-2022 extension present: {extension}")
+
     clamped_score = min(100.0, score)
     return round(clamped_score, 1), risk_factors, verified_facts
 
@@ -202,7 +250,7 @@ async def inspect_token_security_onchain(
         data = account.data
 
         return decode_mint_account_data(data, owner_program=owner)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Failed on-chain security inspection for %s: %s", mint_address, exc)
         return None
 
@@ -221,11 +269,10 @@ async def audit_token_security(
     sec = decoded_hint
 
     if sec is None:
-        settings = get_settings()
         if rpc_client is not None:
             sec = await inspect_token_security_onchain(token.mint_address, rpc_client)
         else:
-            async with AsyncClient(settings.solana_rpc_url) as client:
+            async with open_rpc() as client:
                 sec = await inspect_token_security_onchain(token.mint_address, client)
 
     if sec is None:
@@ -260,6 +307,7 @@ async def audit_token_security(
                 "decimals": sec.decimals,
                 "supply": sec.supply,
                 "is_initialized": sec.is_initialized,
+                "blocking_extensions": list(sec.blocking_extensions),
             },
             updated_at=now,
         )
@@ -273,6 +321,12 @@ async def audit_token_security(
         prof.permanent_delegate = sec.permanent_delegate
         prof.has_transfer_fee = sec.has_transfer_fee
         prof.transfer_fee_basis_points = sec.transfer_fee_basis_points
+        prof.raw_onchain_data = {
+            "decimals": sec.decimals,
+            "supply": sec.supply,
+            "is_initialized": sec.is_initialized,
+            "blocking_extensions": list(sec.blocking_extensions),
+        }
         prof.risk_score = score
         prof.risk_factors = risk_factors
         prof.verified_facts = verified_facts

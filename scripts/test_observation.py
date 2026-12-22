@@ -6,7 +6,6 @@ from app.database.session import SessionLocal
 from app.market.dexscreener import get_token_pairs
 from app.market.snapshot import create_market_snapshot, select_primary_pair
 
-
 TOKEN_ADDRESS = "So11111111111111111111111111111111111111112"
 SIGNAL_ID = 1
 

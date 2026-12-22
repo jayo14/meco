@@ -13,10 +13,14 @@ import pytest_asyncio
 from sqlalchemy import delete, select
 
 from app.api.app import app
-from app.api.state import system_state
+from app.api.state import MecoSystemState, system_state
+from app.config.settings import get_settings
+from app.control.store import load_controls
 from app.database.models import (
     AgentInvestigationResult,
+    OperatorStateRecord,
     PaperPositionRecord,
+    Signal,
     Token,
     TokenDecisionRecord,
     TokenInvestigation,
@@ -29,15 +33,20 @@ FAKE_MARKERS = ("AlphaMeme", "SonicSolana", "RiskyCat", "Alpha Meme", "pos-demo"
 
 
 @pytest_asyncio.fixture
-async def api():
+async def api(monkeypatch):
+    monkeypatch.setattr(get_settings(), "api_auth_token", "test-token")
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    headers = {"Authorization": "Bearer test-token"}
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
         yield client
     system_state.is_discovery_paused = False
     system_state.is_enrichment_paused = False
     system_state.is_paper_trading_paused = False
     if system_state.paper_engine.risk_gateway.is_emergency_stop_active:
         system_state.paper_engine.reset_emergency_stop()
+    async with SessionLocal() as s:
+        await s.execute(delete(OperatorStateRecord))
+        await s.commit()
 
 
 @pytest_asyncio.fixture
@@ -214,6 +223,19 @@ async def test_emergency_stop_requires_confirmation_and_latches(api):
     assert (await api.get("/api/overview")).json()["system_status"] == "emergency_halt"
 
 
+async def test_emergency_stop_and_pauses_survive_a_restart(api):
+    await api.post("/api/controls/execute", json={"action": "pause_trading"})
+    await api.post("/api/controls/execute", json={"action": "emergency_stop", "confirmation": True})
+
+    restarted = MecoSystemState()
+    async with SessionLocal() as s:
+        restarted.apply_controls(await load_controls(s))
+
+    assert restarted.paper_engine.risk_gateway.is_emergency_stop_active
+    assert restarted.is_paper_trading_paused
+    assert not restarted.is_discovery_paused
+
+
 async def test_health_reports_real_state(api):
     h = (await api.get("/api/health")).json()
     assert h["database_connected"] is True
@@ -227,3 +249,30 @@ async def test_health_reports_real_state(api):
 async def test_sse_stream_emits_real_portfolio(api):
     resp = await api.get("/api/stream/events", params={"limit": 2})
     assert resp.status_code == 200 and "portfolio_equity" in resp.text
+
+
+async def test_calls_show_the_contract_and_the_decision(api, seeded):
+    mint = seeded
+    now = datetime.now(timezone.utc)
+    async with SessionLocal() as s:
+        s.add(
+            Signal(
+                chat_id=-100, message_id=uuid.uuid4().int % 10**12, message_text="call",
+                message_created_at=now, token_address=mint, source_name="Alpha group",
+            )
+        )
+        await s.commit()
+    calls = (await api.get("/api/calls", params={"limit": 200})).json()
+    async with SessionLocal() as s:
+        await s.execute(delete(Signal).where(Signal.token_address == mint))
+        await s.commit()
+    mine = next(c for c in calls if c["mint_address"] == mint)
+    assert mine["source"] == "Alpha group"
+    assert mine["decision"]
+
+
+async def test_sell_all_needs_confirmation(api):
+    reply = await api.post("/api/controls/execute", json={"action": "sell_all"})
+    assert reply.status_code == 400
+    body = {"action": "sell_all", "confirmation": True}
+    assert (await api.post("/api/controls/execute", json=body)).json()["success"]

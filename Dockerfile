@@ -19,6 +19,9 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+# Where the signer's socket volume is mounted; owned by the signer whichever container starts first.
+RUN install -d -o 10001 -g 10001 -m 755 /run/signer
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

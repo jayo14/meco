@@ -1,5 +1,4 @@
 """Discovery Centre API: tokens as actually persisted by discovery + enrichment."""
-from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import case, desc, func, select
@@ -41,10 +40,10 @@ def opportunity_from_scores(scores: dict | None) -> float | None:
 @router.get("", response_model=list[TokenSummaryItem])
 async def list_discovered_tokens(
     db: AsyncSession = Depends(get_db),
-    search: Optional[str] = Query(None, description="Search by name, symbol, or mint address"),
-    source: Optional[str] = Query(None, description="Filter by first discovery source"),
-    lifecycle: Optional[str] = Query(None, description="Filter by lifecycle state"),
-    risk: Optional[str] = Query(None, description="low, medium, high, critical, unknown"),
+    search: str | None = Query(None, description="Search by name, symbol, or mint address"),
+    source: str | None = Query(None, description="Filter by first discovery source"),
+    lifecycle: str | None = Query(None, description="Filter by lifecycle state"),
+    risk: str | None = Query(None, description="low, medium, high, critical, unknown"),
     sort_by: str = Query("discovered_at", description="discovered_at | liquidity"),
     order: str = Query("desc", description="asc or desc"),
     limit: int = Query(50, ge=1, le=200),

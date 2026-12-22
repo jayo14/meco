@@ -6,7 +6,6 @@ from sqlalchemy import select
 from app.database.models import MarketObservation, Signal
 from app.database.session import SessionLocal
 
-
 SOURCE = "Bullish Calls - Solana"
 
 OUTCOME_TARGET = 900

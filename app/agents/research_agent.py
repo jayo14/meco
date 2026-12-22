@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -296,8 +296,6 @@ class ResearchAgent(BaseAgent):
             )
 
         # 6. LLM Synthesis (Protected with Untrusted Data Wrappers)
-        llm_inferences: list[str] = []
-        llm_hypotheses: list[str] = []
         model_name = None
         provider = None
         tokens_used = None

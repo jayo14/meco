@@ -7,7 +7,6 @@ from app.database.models import Signal
 from app.database.session import SessionLocal
 from app.market.observer import observe_signal
 
-
 logging.basicConfig(
     format="[%(levelname)s %(asctime)s] %(name)s: %(message)s",
     level=logging.INFO,

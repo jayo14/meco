@@ -1,7 +1,6 @@
 from functools import lru_cache
 
 from dotenv import load_dotenv
-
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -25,6 +24,9 @@ class Settings(BaseSettings):
     )
 
     solana_rpc_url: str = "https://api.mainnet-beta.solana.com"
+    # Comma-separated backup providers, tried in order when the main one fails.
+    solana_rpc_fallback_urls: str = ""
+    solana_rpc_rps: float = 8.0
     solana_ws_url: str | None = None
     pumpportal_ws_url: str = "wss://pumpportal.fun/api/data"
 
@@ -54,18 +56,29 @@ class Settings(BaseSettings):
     db_pool_timeout: float = 30.0
     db_pool_pre_ping: bool = True
 
-    # Autonomous paper-trading pipeline (simulation only; there is no live trading path)
+    # Autonomous trading pipeline (practice unless live_trading is set)
     enable_pipeline: bool = True
     enable_paper_trading: bool = True
     paper_starting_capital_usd: float = 10000.0
+    # Before entering, require that the token can be bought and sold back through Jupiter.
+    jupiter_api_key: str | None = None
+    enable_sell_check: bool = True
+    sell_check_probe_sol: float = 0.05
+    max_round_trip_loss_pct: float = 15.0
     pipeline_decision_interval: float = 10.0
-    pipeline_monitor_interval: float = 15.0
+    pipeline_monitor_interval: float = 2.0
     pipeline_batch_size: int = 5
     pipeline_max_token_age_seconds: int = 6 * 3600
 
+    # Real money. Needs the signer, and an owner signed in once. See docs/DEPLOY.md.
+    live_trading: bool = False
+    signer_socket: str | None = None
+    live_buy_slippage_bps: int = 1000
+    live_sell_slippage_bps: int = 2000
+
     # Security & API settings
     api_auth_token: str | None = None
-    api_host: str = "0.0.0.0"
+    api_host: str = "127.0.0.1"
     api_port: int = 8000
     cors_allowed_origins: str = (
         "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"
@@ -84,6 +97,11 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @property
+    def rpc_urls(self) -> list[str]:
+        urls = [self.solana_rpc_url, *self.solana_rpc_fallback_urls.split(",")]
+        return [u.strip() for u in urls if u.strip()]
 
     @property
     def resolved_solana_ws_url(self) -> str:

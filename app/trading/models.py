@@ -2,11 +2,11 @@
 Data models and status enums for Meco Autonomous Paper Trading Engine (Phase 6).
 All financial and monetary quantities use Decimal to guarantee accurate precision.
 """
+import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any
-import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,6 +27,7 @@ class ProposalStatus(str, Enum):
     APPROVED = "approved"
     REJECTED = "rejected"
     EXPIRED = "expired"
+    SUBMITTED = "submitted"  # sent to the chain, outcome not yet recorded
     EXECUTED = "executed"
     FAILED = "failed"
 
@@ -54,6 +55,9 @@ class ExitReason(str, Enum):
     STRATEGY_INVALIDATION = "strategy_invalidation"
     EMERGENCY_STOP = "emergency_stop"
     MANUAL_EXIT = "manual_exit"
+    REVIEW_VETO = "review_veto"
+    REVIEW_SHRINK = "review_shrink"
+    MISSING_FROM_WALLET = "missing_from_wallet"
 
 
 class StopLossConfig(BaseModel):
@@ -96,6 +100,7 @@ class ExitConditions(BaseModel):
 class TradeProposal(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    live: bool = False  # real money, as opposed to practice
     proposal_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     mint_address: str
     token_id: int | None = None
@@ -130,25 +135,27 @@ class RiskGatewayDecision(BaseModel):
     rule_evaluations: dict[str, Any] = Field(default_factory=dict)
 
 
-class SimulatedExecutionResult(BaseModel):
+class ExecutionResult(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     execution_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     success: bool
     side: OrderSide
     requested_size_usd: Decimal
-    executed_size_usd: Decimal = Decimal("0")
-    executed_quantity: Decimal = Decimal("0")
+    executed_size_usd: Decimal = Decimal(0)
+    executed_quantity: Decimal = Decimal(0)
     requested_price: Decimal
-    executed_price: Decimal = Decimal("0")
-    base_slippage_usd: Decimal = Decimal("0")
-    price_impact_usd: Decimal = Decimal("0")
-    dex_fee_usd: Decimal = Decimal("0")
-    network_fee_usd: Decimal = Decimal("0")
-    total_fee_usd: Decimal = Decimal("0")
+    executed_price: Decimal = Decimal(0)
+    base_slippage_usd: Decimal = Decimal(0)
+    price_impact_usd: Decimal = Decimal(0)
+    dex_fee_usd: Decimal = Decimal(0)
+    network_fee_usd: Decimal = Decimal(0)
+    total_fee_usd: Decimal = Decimal(0)
     is_partial_fill: bool = False
     fill_fraction: Decimal = Decimal("1.0")
     failure_reason: str | None = None
+    # A real swap that was sent but whose result could not be read back.
+    outcome_unknown: bool = False
     executed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     assumptions_logged: dict[str, Any] = Field(default_factory=dict)
     is_simulated: bool = True
@@ -163,10 +170,10 @@ class PaperOrder(BaseModel):
     side: OrderSide
     order_type: OrderType
     requested_size_usd: Decimal
-    executed_size_usd: Decimal = Decimal("0")
-    executed_price: Decimal = Decimal("0")
-    executed_quantity: Decimal = Decimal("0")
-    total_fees_usd: Decimal = Decimal("0")
+    executed_size_usd: Decimal = Decimal(0)
+    executed_price: Decimal = Decimal(0)
+    executed_quantity: Decimal = Decimal(0)
+    total_fees_usd: Decimal = Decimal(0)
     status: str = "completed"
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     executed_at: datetime | None = None
@@ -176,6 +183,7 @@ class PaperOrder(BaseModel):
 class PaperPosition(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    live: bool = False  # real money, as opposed to practice
     position_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     proposal_id: str
     mint_address: str
@@ -187,15 +195,15 @@ class PaperPosition(BaseModel):
     quantity: Decimal
     capital_committed: Decimal
     current_mark_price: Decimal
-    unrealised_pnl_usd: Decimal = Decimal("0")
-    realised_pnl_usd: Decimal = Decimal("0")
-    total_fees_paid_usd: Decimal = Decimal("0")
+    unrealised_pnl_usd: Decimal = Decimal(0)
+    realised_pnl_usd: Decimal = Decimal(0)
+    total_fees_paid_usd: Decimal = Decimal(0)
     exit_history: list[PaperOrder] = Field(default_factory=list)
     exit_conditions: ExitConditions
     peak_price: Decimal
     initial_pool_liquidity_usd: Decimal | None = None
-    max_favourable_excursion_usd: Decimal = Decimal("0")
-    max_adverse_excursion_usd: Decimal = Decimal("0")
+    max_favourable_excursion_usd: Decimal = Decimal(0)
+    max_adverse_excursion_usd: Decimal = Decimal(0)
     exit_reason: ExitReason | None = None
     closed_at: datetime | None = None
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -213,6 +221,7 @@ class PaperPosition(BaseModel):
 class PortfolioSnapshot(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    live: bool = False  # real money, as opposed to practice
     snapshot_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     starting_capital: Decimal

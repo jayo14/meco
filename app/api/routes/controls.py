@@ -11,9 +11,13 @@ Consequential actions require `confirmation: true`.
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import OperatorControlCommand
 from app.api.state import system_state
+from app.control.audit import audit
+from app.control.store import save_controls
+from app.database.session import get_db
 from app.security.auth import verify_operator_access
 
 router = APIRouter(prefix="/controls", tags=["Operator Controls"])
@@ -40,8 +44,19 @@ async def get_control_state():
     }
 
 
-@router.post("/execute", dependencies=[Depends(verify_operator_access)])
-async def execute_operator_command(cmd: OperatorControlCommand):
+@router.post("/execute")
+async def execute_operator_command(
+    cmd: OperatorControlCommand,
+    db: AsyncSession = Depends(get_db),
+    caller: str = Depends(verify_operator_access),
+):
+    result = await _apply_command(cmd)
+    await audit(db, caller, "control", {"command": cmd.action, "target": cmd.target_id})
+    await save_controls(db, system_state.export_controls())
+    return result
+
+
+async def _apply_command(cmd: OperatorControlCommand) -> dict:
     action = cmd.action.lower()
     now = datetime.now(timezone.utc)
     engine = system_state.paper_engine
@@ -93,12 +108,14 @@ async def execute_operator_command(cmd: OperatorControlCommand):
             result = await pipeline.close_position_now(pos_id)
         else:  # API running standalone: settle in-memory ledger only (no market fetch / persistence)
             pos = engine.position_manager.open_positions[pos_id]
-            result = engine.close_position_manually(pos_id, pos.current_mark_price)
+            result = engine.sell_position(pos_id, pos.current_mark_price)
         if result is None:
+            if pos_id in engine.position_manager.open_positions:
+                raise HTTPException(status_code=502, detail="The sale did not go through. Try again.")
             raise HTTPException(status_code=404, detail=f"Position '{pos_id}' not found or already closed.")
         closed, order = result
         system_state.log_event(
-            "INFO", f"Manual paper exit of {pos_id[:8]}… at ${order.executed_price} (fees ${order.total_fees_usd})."
+            "INFO", f"Manual exit of {pos_id[:8]}… at ${order.executed_price} (fees ${order.total_fees_usd})."
         )
         return {
             "success": True, "action": action, "position_id": pos_id,
@@ -107,6 +124,20 @@ async def execute_operator_command(cmd: OperatorControlCommand):
             "realised_pnl_usd": float(closed.realised_pnl_usd),
             "closed_at": now.isoformat(),
         }
+
+    if action == "sell_all":
+        if not cmd.confirmation:
+            raise HTTPException(status_code=400, detail="Confirmation required to sell everything.")
+        sell = system_state.pipeline.close_position_now if system_state.pipeline else None
+        sold = 0
+        for pos in list(engine.position_manager.open_positions.values()):
+            if sell:
+                result = await sell(pos.position_id)
+            else:
+                result = engine.sell_position(pos.position_id, pos.current_mark_price)
+            sold += result is not None
+        system_state.log_event("WARNING", f"Sold {sold} open positions at the owner's request.")
+        return {"success": True, "action": action, "sold": sold}
 
     if action == "trigger_investigation":
         pipeline = system_state.pipeline

@@ -3,9 +3,7 @@ Execution Feasibility Dimension Evaluator.
 Evaluates realistic trade execution viabilities, simulated slippage impact,
 and liquidity pool routing.
 """
-from datetime import datetime, timezone
-import math
-from typing import Any
+from datetime import datetime
 
 from app.agents.base import EvidenceItem
 from app.decision.config import DecisionEngineConfig

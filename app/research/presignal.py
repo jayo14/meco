@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
 
 from app.database.models import MarketPairObservation, Signal
 from app.research.audit import calculate_mean, calculate_median

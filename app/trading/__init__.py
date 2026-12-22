@@ -14,6 +14,7 @@ from app.trading.execution import (
     PaperExecutionSimulator,
 )
 from app.trading.models import (
+    ExecutionResult,
     ExitConditions,
     ExitReason,
     OrderSide,
@@ -24,7 +25,6 @@ from app.trading.models import (
     PositionStatus,
     ProposalStatus,
     RiskGatewayDecision,
-    SimulatedExecutionResult,
     StopLossConfig,
     TakeProfitConfig,
     TakeProfitStage,
@@ -77,6 +77,7 @@ from app.trading.wallet_spec import (
 __all__ = [
     "DEFAULT_ALLOWED_PROGRAMS",
     "BaseTradingStrategy",
+    "ExecutionResult",
     "ExecutionSimulatorConfig",
     "ExitConditions",
     "ExitEvaluator",
@@ -108,7 +109,6 @@ __all__ = [
     "ReadinessGateCriteria",
     "RiskGatewayConfig",
     "RiskGatewayDecision",
-    "SimulatedExecutionResult",
     "SizingDecision",
     "SizingMethod",
     "StopLossConfig",

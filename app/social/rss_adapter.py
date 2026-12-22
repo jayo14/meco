@@ -61,11 +61,11 @@ class RSSSocialAdapter(BaseSocialAdapter):
             if dt.tzinfo is None:
                 return dt.replace(tzinfo=timezone.utc)
             return dt.astimezone(timezone.utc)
-        except Exception:  # noqa: BLE001
+        except Exception:
             try:
                 # Fallback to ISO format
                 return datetime.fromisoformat(date_str).astimezone(timezone.utc)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 return datetime.now(timezone.utc)
 
     def parse_feed_xml(self, xml_content: str, feed_url: str) -> list[RawSocialPost]:
@@ -73,7 +73,7 @@ class RSSSocialAdapter(BaseSocialAdapter):
         posts: list[RawSocialPost] = []
         try:
             root = ET.fromstring(xml_content.strip())
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Failed parsing RSS XML from %s: %s", feed_url, exc)
             return []
 
@@ -183,7 +183,7 @@ class RSSSocialAdapter(BaseSocialAdapter):
                             all_posts.append(p)
                 except httpx.RequestError as exc:
                     self.record_error(f"Request failed for {feed_url}: {exc}")
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     self.record_error(f"Unexpected error for {feed_url}: {exc}")
 
             self.record_success(count=len(all_posts))

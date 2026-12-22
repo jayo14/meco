@@ -4,12 +4,12 @@ Synthesizes token intelligence, specialist agent findings, and quantitative mark
 Ranks opportunities, separates risk from opportunity, and explains why a token is or is not
 worth further consideration.
 """
-from datetime import datetime, timedelta, timezone
 import logging
-from typing import Any
 import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
-from app.agents.base import EvidenceItem, FindingType
+from app.agents.base import EvidenceItem
 from app.decision.config import DecisionEngineConfig, get_decision_config
 from app.decision.dimensions import (
     DataConfidenceEvaluator,
@@ -27,7 +27,6 @@ from app.decision.models import (
     DecisionDimension,
     DecisionExplanation,
     DecisionOutcome,
-    DimensionScore,
     DimensionScores,
     HardRiskViolation,
     TokenDecisionInput,

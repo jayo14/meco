@@ -179,32 +179,10 @@ curl -i http://localhost:8000/api/health
 ### 6.1 Historical Data Policy
 **Strict Policy:** Never purge historical discovery events, price observations, agent outputs, or trade proposals. Historical data is the ground truth needed for quantitative research, backtesting, and model retraining. Database storage overhead is minimal (~10-20 MB per 100k signals).
 
-### 6.2 Manual Database Backup
-To take an immediate compressed snapshot:
-```bash
-.venv/bin/python -m scripts.backup_db --output-dir /opt/meco/backups
-```
-This utility:
-1. Executes `pg_dump` with transaction consistency.
-2. Compresses output into `.sql.gz`.
-3. Verifies archive integrity with `gzip -t`.
-4. Prunes backups older than the retention period (default: 7 days).
-
-### 6.3 Disaster Recovery Restore Procedure
-To restore from a backup archive:
-```bash
-# 1. Stop services to prevent database write collisions
-sudo systemctl stop meco.service meco-telegram.service
-
-# 2. Restore database from archive
-.venv/bin/python -m scripts.backup_db --restore /opt/meco/backups/meco_backup_20261122_030000.sql.gz --dbname meco
-
-# 3. Verify database tables and schema
-.venv/bin/alembic current
-
-# 4. Restart services
-sudo systemctl start meco.service meco-telegram.service
-```
+### 6.2 Backup and restore
+See [RUNBOOK.md](RUNBOOK.md) for Docker. On a systemd host, `systemd/meco-backup.timer` runs
+`scripts/backup.sh` daily; `scripts/restore_drill.sh` proves the newest copy restores. Both use the
+usual `PGHOST`, `PGUSER` and `PGDATABASE` variables, with the password in `~/.pgpass`.
 
 ---
 
@@ -239,13 +217,13 @@ The on-chain enrichment client implements adaptive exponential backoff with jitt
 In the event of an anomalous market cascade or unexpected behavior, trigger the emergency stop:
 ```bash
 # Via API using configured API_AUTH_TOKEN:
-curl -X POST http://localhost:8000/api/controls/emergency-stop \
+curl -X POST http://localhost:8000/api/controls/execute \
   -H "Authorization: Bearer <API_AUTH_TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"reason": "Extreme market volatility spike", "cancel_proposals": true}'
+  -d '{"action": "emergency_stop", "confirmation": true, "operator_notes": "Volatility spike"}'
 ```
 This action:
 1. Immediately halts all trade proposal evaluation.
-2. Rejects pending proposals.
-3. Closes all open paper positions under `emergency_stop` rationale.
-4. Latches the system until explicitly reset via `/api/controls/reset-emergency-stop`.
+2. Rejects new proposals at the risk gateway.
+3. Keeps managing open positions, so exits still run.
+4. Latches the system until reset with the `reset_emergency_stop` action, including across restarts.

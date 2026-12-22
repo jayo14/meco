@@ -16,15 +16,22 @@ from typing import Any
 
 import uvicorn
 
+from app.agents.review import TradeReviewer
 from app.config.settings import get_settings
+from app.control.llm_settings import build_llm_client
 from app.database.session import SessionLocal
 from app.discovery.engine import DiscoveryEngine
 from app.discovery.models import NormalizedDiscoveryEvent
 from app.discovery.pumpportal import PumpPortalDiscoveryAdapter
 from app.discovery.solana_rpc import SolanaRpcDiscoveryAdapter
 from app.intelligence.orchestrator import TokenIntelligenceOrchestrator
+from app.learning.service import Learner
+from app.market.jupiter import JupiterClient
 from app.market.observer import recover_pending_observations
 from app.security.redaction import setup_secure_logging
+from app.telegram.bot import TelegramBot
+from app.trading.live_setup import build_venue
+from app.trading.route_check import RoundTripCheck
 
 logging.basicConfig(
     format="[%(levelname)s %(asctime)s] %(name)s: %(message)s",
@@ -42,7 +49,11 @@ async def run_supervisor(
     """Supervised runner for the Meco daemon: discovery -> enrichment -> agents -> decisions -> paper trading + API."""
     from app.api.app import app as fastapi_app
     from app.api.state import system_state
-    from app.pipeline.service import PipelineConfig, TradingPipeline, ensure_enrichment_scheduled
+    from app.pipeline.service import (
+        PipelineConfig,
+        TradingPipeline,
+        ensure_enrichment_scheduled,
+    )
 
     settings = get_settings()
     if run_pipeline is None:
@@ -62,6 +73,7 @@ async def run_supervisor(
     pipeline: TradingPipeline | None = None
     server_task: asyncio.Task | None = None
     sweep_task: asyncio.Task | None = None
+    bot_task: asyncio.Task | None = None
     api_server: uvicorn.Server | None = None
 
     stop_event = asyncio.Event()
@@ -76,6 +88,10 @@ async def run_supervisor(
             loop.add_signal_handler(sig, handle_signal)
         except NotImplementedError:
             pass
+
+    # Restore stop/pause flags and limits before anything can trade. A failure aborts startup.
+    async with SessionLocal() as session:
+        await system_state.restore(session)
 
     try:
         # 2. Discovery + enrichment
@@ -107,7 +123,6 @@ async def run_supervisor(
                 discovery_engine.register_adapter(
                     SolanaRpcDiscoveryAdapter(
                         ws_url=settings.resolved_solana_ws_url,
-                        rpc_http_url=settings.solana_rpc_url,
                         commitment="confirmed",
                         heartbeat_interval=settings.discovery_ws_heartbeat_interval,
                         reconnect_min_delay=settings.discovery_reconnect_min_delay,
@@ -129,7 +144,7 @@ async def run_supervisor(
                             logger.info("Scheduled enrichment for %d externally-registered tokens.", n)
                     except asyncio.CancelledError:
                         raise
-                    except Exception as err:  # noqa: BLE001
+                    except Exception as err:
                         logger.warning("Enrichment sweep failed: %s", err)
                     await asyncio.sleep(60.0)
 
@@ -137,6 +152,10 @@ async def run_supervisor(
 
         # 3. Investigation -> decision -> paper trading pipeline
         if run_pipeline:
+            async with SessionLocal() as session:
+                llm = await build_llm_client(session, (settings.api_auth_token or "").strip())
+                jupiter = JupiterClient(settings.jupiter_api_key)  # one rate limit for both uses
+                venue = await build_venue(session, settings, jupiter)
             pipeline = TradingPipeline(
                 SessionLocal,
                 system_state.paper_engine,
@@ -149,8 +168,26 @@ async def run_supervisor(
                     max_token_age_seconds=settings.pipeline_max_token_age_seconds,
                     enable_trading=settings.enable_paper_trading,
                 ),
+                reviewer=TradeReviewer(llm),
+                venue=venue,
+                learner=Learner(SessionLocal),
+                route_check=(
+                    RoundTripCheck(
+                        jupiter,
+                        probe_sol=settings.sell_check_probe_sol,
+                        max_loss_pct=settings.max_round_trip_loss_pct,
+                    )
+                    if settings.enable_sell_check
+                    else None
+                ),
             )
             system_state.pipeline = pipeline
+            secret = (settings.api_auth_token or "").strip()
+            if secret:
+                # Idles until a bot token is saved in the web client.
+                bot = TelegramBot(system_state, SessionLocal, secret)
+                pipeline.notify = bot.notify
+                bot_task = asyncio.create_task(bot.run())
             await pipeline.start()
 
         # The API always reports persisted ledger state, even when the pipeline itself is not running.
@@ -160,7 +197,7 @@ async def run_supervisor(
             try:
                 async with SessionLocal() as session:
                     await PersistenceManager.recover_engine_state(session, system_state.paper_engine)
-            except Exception as err:  # noqa: BLE001
+            except Exception as err:
                 logger.warning("Could not restore paper-trading state for the API: %s", err)
 
         # 4. Dashboard / control API (same process, so it shares the live engine state)
@@ -192,11 +229,13 @@ async def run_supervisor(
             if server_task:
                 try:
                     await asyncio.wait_for(server_task, timeout=15.0)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     server_task.cancel()
             logger.info("API server stopped.")
         if sweep_task:
             sweep_task.cancel()
+        if bot_task:
+            bot_task.cancel()
         if pipeline:
             await pipeline.stop()
         if discovery_engine:

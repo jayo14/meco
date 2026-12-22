@@ -57,6 +57,7 @@ def pack_mock_mint_account(
     freeze_auth: str | None = None,
     permanent_delegate: str | None = None,
     transfer_fee_bp: int | None = None,
+    extensions: tuple[tuple[int, bytes], ...] = (),
 ) -> bytes:
     from solders.pubkey import Pubkey
 
@@ -81,17 +82,21 @@ def pack_mock_mint_account(
     # 2. Token-2022 TLV Extensions (if requested)
     ext = b""
     if transfer_fee_bp is not None:
-        # Type 1 = TransferFeeConfig, len = 12
-        # offset 8 has u16 transfer_fee_basis_points
-        fee_data = b"\x00" * 8 + struct.pack("<H", transfer_fee_bp) + b"\x00" * 2
-        ext += struct.pack("<HH", 1, len(fee_data)) + fee_data
-
+        older = struct.pack("<QQH", 0, 1_000_000, transfer_fee_bp)
+        newer = struct.pack("<QQH", 0, 1_000_000, transfer_fee_bp)
+        ext += pack_extension(1, bytes(32) + bytes(32) + bytes(8) + older + newer)
     if permanent_delegate is not None:
-        # Type 13 = PermanentDelegate, len = 32
-        del_bytes = bytes(Pubkey.from_string(permanent_delegate))
-        ext += struct.pack("<HH", 13, len(del_bytes)) + del_bytes
+        ext += pack_extension(12, bytes(Pubkey.from_string(permanent_delegate)))
+    ext += b"".join(pack_extension(t, v) for t, v in extensions)
 
-    return base + ext
+    if not ext:
+        return base
+    # 165-byte padding, account type 1 (mint), then the extension entries.
+    return base.ljust(165, b"\x00") + b"\x01" + ext
+
+
+def pack_extension(ext_type: int, value: bytes) -> bytes:
+    return struct.pack("<HH", ext_type, len(value)) + value
 
 
 # ==============================================================================
@@ -176,6 +181,30 @@ async def test_fetch_offchain_metadata_handling(monkeypatch):
 # ==============================================================================
 # Unit Tests: Authority & Security Audit
 # ==============================================================================
+
+@pytest.mark.parametrize(
+    "ext_type,value,name",
+    [
+        (14, bytes(32) + bytes([7]) * 32, "transfer_hook"),
+        (9, b"", "non_transferable"),
+        (6, b"\x02", "accounts_frozen_by_default"),
+        (26, bytes(33), "pausable"),
+    ],
+)
+def test_detects_extensions_that_block_selling(ext_type, value, name):
+    raw = pack_mock_mint_account(extensions=((ext_type, value),))
+
+    sec = decode_mint_account_data(raw, owner_program=TOKEN_2022_PROGRAM_ID)
+
+    assert sec.blocking_extensions == (name,)
+    assert calculate_security_score(sec)[0] >= 50.0
+
+
+def test_unreadable_token_2022_mint_is_not_reported_as_safe():
+    truncated = pack_mock_mint_account(extensions=((9, b""),))[:100]
+
+    assert decode_mint_account_data(truncated, owner_program=TOKEN_2022_PROGRAM_ID) is None
+
 
 def test_decode_mint_account_revoked_authorities():
     """Mint with revoked mint and freeze authority (clean safe token)."""
@@ -391,8 +420,8 @@ async def test_capture_token_holder_snapshot_concentration():
         )
 
     assert snap is not None
-    assert snap.total_holders_count == 4
-    assert snap.top10_concentration_pct == pytest.approx(78.0)
+    assert snap.total_holders_count == 3  # the curve reserve is not a holder
+    assert snap.top10_concentration_pct == pytest.approx(28.0)
     assert snap.deployer_address == deployer
     assert snap.deployer_holding_pct == 15.0
     assert len(snap.top_holders) == 4

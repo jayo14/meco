@@ -1,7 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from enum import Enum
-from typing import Any
 
 from app.database.models import Signal
 

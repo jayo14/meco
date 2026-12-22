@@ -5,11 +5,9 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from solana.rpc.async_api import AsyncClient
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config.settings import get_settings
 from app.database.models import EnrichmentTask, Token
 from app.database.session import SessionLocal
 from app.intelligence.holders import capture_token_holder_snapshot
@@ -17,6 +15,7 @@ from app.intelligence.lifecycle import TokenLifecycleState, transition_lifecycle
 from app.intelligence.liquidity import capture_token_liquidity_snapshot
 from app.intelligence.metadata import enrich_token_metadata
 from app.intelligence.security import audit_token_security
+from app.solana.rpc import rpc_client
 
 logger = logging.getLogger("meco.intelligence.orchestrator")
 
@@ -258,7 +257,6 @@ class TokenIntelligenceOrchestrator:
                 task.task_type,
                 task.mint_address,
             )
-            settings = get_settings()
 
             try:
                 async with self.session_factory() as session, session.begin():
@@ -271,14 +269,14 @@ class TokenIntelligenceOrchestrator:
                     await enrich_token_metadata(session, token=token)
 
                     # 2. On-Chain Security Audit
-                    async with AsyncClient(settings.solana_rpc_url) as rpc:
+                    async with rpc_client() as rpc:
                         sec_prof = await audit_token_security(session, token=token, rpc_client=rpc)
 
                     # 3. Liquidity and Pool Intelligence
                     mkt_snap = await capture_token_liquidity_snapshot(session, token=token)
 
                     # 4. Holder and Wallet Intelligence
-                    async with AsyncClient(settings.solana_rpc_url) as rpc:
+                    async with rpc_client() as rpc:
                         await capture_token_holder_snapshot(session, token=token, rpc_client=rpc)
 
                     # 5. Evaluate and Transition Lifecycle State
@@ -344,7 +342,7 @@ class TokenIntelligenceOrchestrator:
                     await asyncio.sleep(self.poll_interval)
             except asyncio.CancelledError:
                 break
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Error in orchestrator worker loop: %s", exc)
                 await asyncio.sleep(self.poll_interval)
 

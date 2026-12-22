@@ -3,33 +3,31 @@ Autonomous Paper Trading Engine for Meco (Phase 6).
 Coordinates strategy evaluation, trade proposal generation, position sizing,
 independent pre-trade risk validation, paper order execution, position lifecycle management,
 and portfolio accounting.
-Does not enable live trading or wallet signing.
+Fills are simulated here. In live mode the pipeline gets a fill from the venue instead and records
+it through the same checks and ledger.
 """
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
-import logging
-from typing import Any
 
-from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisionResult
+from app.decision.models import TokenDecisionInput, TokenDecisionResult
 from app.trading.accounting import PortfolioAccount, quantize_usd
 from app.trading.execution import ExecutionSimulatorConfig, PaperExecutionSimulator
 from app.trading.models import (
+    ExecutionResult,
     ExitReason,
     OrderSide,
-    OrderType,
     PaperOrder,
     PaperPosition,
     PortfolioSnapshot,
-    PositionStatus,
     ProposalStatus,
-    SimulatedExecutionResult,
     TradeProposal,
 )
 from app.trading.performance import PerformanceAnalyzer, TradingPerformanceReport
 from app.trading.position_manager import PositionManager
 from app.trading.risk_gateway import PreTradeRiskGateway, RiskGatewayConfig
 from app.trading.sizing import PositionSizer, PositionSizingConfig
-from app.trading.strategy import BaseTradingStrategy, StrategyRegistry
+from app.trading.strategy import StrategyRegistry
 
 logger = logging.getLogger("meco.trading.engine")
 
@@ -50,6 +48,7 @@ class PaperTradingEngine:
         execution_config: ExecutionSimulatorConfig | None = None,
         strategy_registry: StrategyRegistry | None = None,
     ) -> None:
+        self.live = False  # set when real money is traded
         self.account = PortfolioAccount(starting_capital_usd=starting_capital_usd)
         self.sizer = PositionSizer(config=sizing_config)
         self.risk_gateway = PreTradeRiskGateway(config=risk_config)
@@ -64,7 +63,9 @@ class PaperTradingEngine:
     def get_portfolio_snapshot(self, as_of: datetime | None = None) -> PortfolioSnapshot:
         """Produce point-in-time portfolio balance and risk snapshot."""
         open_positions = self.position_manager.all_active_positions()
-        return self.account.get_snapshot(open_positions, as_of=as_of)
+        snapshot = self.account.get_snapshot(open_positions, as_of=as_of)
+        snapshot.live = self.live
+        return snapshot
 
     def process_decision(
         self,
@@ -98,6 +99,12 @@ class PaperTradingEngine:
         )
 
         if proposal:
+            proposal.live = self.live
+            # Trim to the owner's limit, rather than letting the gateway refuse an oversized trade.
+            proposal.proposed_position_size_usd = min(
+                proposal.proposed_position_size_usd,
+                self.risk_gateway.config.max_position_size_usd,
+            )
             if proposal.status == ProposalStatus.PENDING:
                 self.active_proposals[proposal.proposal_id] = proposal
             else:
@@ -115,13 +122,32 @@ class PaperTradingEngine:
         as_of: datetime | None = None,
     ) -> PaperPosition | None:
         """
-        Step 2: Pre-Trade Risk Validation & Simulated Execution.
-        Processes proposal through the Independent Risk Gateway and simulated DEX execution.
+        Step 2 in practice mode: risk validation, a simulated fill, and the ledger.
         """
         eval_time = as_of or datetime.now(timezone.utc)
         if eval_time.tzinfo is None:
             eval_time = eval_time.replace(tzinfo=timezone.utc)
 
+        proposal = self.approve_entry(proposal_id, pool_liquidity_usd, eval_time)
+        if proposal is None:
+            return None
+        fill = self.execution_simulator.simulate_order(
+            side=OrderSide.BUY,
+            requested_size_usd=proposal.proposed_position_size_usd,
+            displayed_spot_price=displayed_spot_price,
+            pool_liquidity_usd=pool_liquidity_usd,
+            quote_timestamp=proposal.proposal_timestamp,
+            execution_timestamp=eval_time,
+            dex_id=dex_id,
+            transfer_fee_bps=transfer_fee_bps,
+            max_slippage_override_pct=proposal.max_acceptable_price_impact_pct,
+        )
+        return self.settle_entry(proposal, fill, pool_liquidity_usd, eval_time)
+
+    def approve_entry(
+        self, proposal_id: str, pool_liquidity_usd: Decimal, eval_time: datetime
+    ) -> TradeProposal | None:
+        """Reserve the money and run every risk check. The reservation is held until settled."""
         proposal = self.active_proposals.get(proposal_id)
         if not proposal:
             logger.warning(f"Proposal {proposal_id} not found in active proposals.")
@@ -160,6 +186,7 @@ class PaperTradingEngine:
             pool_liquidity_usd=pool_liquidity_usd,
             estimated_price_impact_pct=est_price_impact,
             daily_loss_today_usd=daily_loss,
+            daily_spend_today_usd=self.account.get_daily_spend(as_of=eval_time),
             as_of=eval_time,
         )
 
@@ -173,27 +200,27 @@ class PaperTradingEngine:
             logger.warning(f"Proposal {proposal_id} rejected by Risk Gateway: {proposal.rejection_reason}")
             return None
 
-        # 4. Realistic Simulated Execution
-        exec_res = self.execution_simulator.simulate_order(
-            side=OrderSide.BUY,
-            requested_size_usd=size_to_reserve,
-            displayed_spot_price=displayed_spot_price,
-            pool_liquidity_usd=pool_liquidity_usd,
-            quote_timestamp=proposal.proposal_timestamp,
-            execution_timestamp=eval_time,
-            dex_id=dex_id,
-            transfer_fee_bps=transfer_fee_bps,
-            max_slippage_override_pct=proposal.max_acceptable_price_impact_pct,
-        )
+        return proposal
+
+    def settle_entry(
+        self,
+        proposal: TradeProposal,
+        exec_res: ExecutionResult,
+        pool_liquidity_usd: Decimal,
+        eval_time: datetime,
+    ) -> PaperPosition | None:
+        """Turn a fill into a position, or give the reserved money back."""
+        proposal_id = proposal.proposal_id
+        size_to_reserve = proposal.proposed_position_size_usd
 
         if not exec_res.success:
             # Release reserved funds
             self.account.release_capital(size_to_reserve)
             proposal.status = ProposalStatus.FAILED
-            proposal.rejection_reason = f"Execution simulation failed: {exec_res.failure_reason}"
+            proposal.rejection_reason = f"Execution failed: {exec_res.failure_reason}"
             self.active_proposals.pop(proposal_id, None)
             self.rejected_proposals.append(proposal)
-            logger.error(f"Simulated execution failed for {proposal_id}: {exec_res.failure_reason}")
+            logger.error(f"Execution failed for {proposal_id}: {exec_res.failure_reason}")
             return None
 
         # 5. Commit Entry in Portfolio Accounting
@@ -206,6 +233,7 @@ class PaperTradingEngine:
             amount_committed=exec_res.executed_size_usd,
             fee=exec_res.total_fee_usd,
         )
+        self.account.record_spend(exec_res.executed_size_usd, as_of=eval_time)
 
         # 6. Initialize Position in Position Manager
         pos = self.position_manager.open_position(
@@ -220,6 +248,7 @@ class PaperTradingEngine:
             initial_pool_liquidity_usd=pool_liquidity_usd,
             as_of=eval_time,
         )
+        pos.live = self.live
 
         # Per-position fee ledger must include the entry fee (the account already carries it).
         pos.total_fees_paid_usd = quantize_usd(exec_res.total_fee_usd)
@@ -229,7 +258,7 @@ class PaperTradingEngine:
         self.active_proposals.pop(proposal_id, None)
 
         logger.info(
-            f"Successfully entered paper position {pos.position_id} on {pos.mint_address}: "
+            f"Successfully entered position {pos.position_id} on {pos.mint_address}: "
             f"size=${exec_res.executed_size_usd}, price={exec_res.executed_price}, qty={exec_res.executed_quantity}."
         )
 
@@ -255,18 +284,22 @@ class PaperTradingEngine:
             as_of=as_of,
         )
 
-    def close_position_manually(
+    def sell_position(
         self,
         position_id: str,
         mark_price: Decimal,
         pool_liquidity_usd: Decimal | None = None,
         as_of: datetime | None = None,
+        *,
+        fraction: Decimal = Decimal(1),
+        reason: ExitReason = ExitReason.MANUAL_EXIT,
     ) -> tuple[PaperPosition, PaperOrder] | None:
         """
-        Operator-initiated full exit. Runs the sale through the execution simulator and
-        settles the portfolio ledger (the previous API path bypassed accounting and
-        stranded the position's capital).
+        Sell all or part of a position outside the exit rules (operator or model review), through
+        the execution simulator, and settle the ledger.
         """
+        if not Decimal(0) < fraction <= Decimal(1):
+            raise ValueError("fraction must be in (0, 1]")
         pos = self.position_manager.open_positions.get(position_id)
         if pos is None:
             return None
@@ -275,7 +308,9 @@ class PaperTradingEngine:
             pos.initial_pool_liquidity_usd or Decimal("1000.00")
         )
         self.position_manager.update_mark_price(position_id, mark_price, as_of=now)
-        size_usd = quantize_usd(pos.quantity * mark_price)
+        held = pos.quantity
+        sold = held if fraction == 1 else held * fraction
+        size_usd = quantize_usd(sold * mark_price)
         sim = self.execution_simulator.simulate_order(
             side=OrderSide.SELL,
             requested_size_usd=size_usd,
@@ -286,49 +321,84 @@ class PaperTradingEngine:
         )
         if sim.success and sim.fill_fraction >= Decimal("0.99"):
             # Tokens sold * slipped execution price (sell-side friction is charged).
-            qty = pos.quantity
+            qty = sold
             exit_price, fee = sim.executed_price, sim.total_fee_usd
             proceeds = quantize_usd(qty * exit_price)
-        elif liquidity <= Decimal("0.00") or mark_price <= Decimal("0"):
-            qty, exit_price, fee, proceeds = pos.quantity, Decimal("0"), Decimal("0.00"), Decimal("0.00")
+        elif liquidity <= Decimal("0.00") or mark_price <= Decimal(0):
+            qty, exit_price, fee, proceeds = sold, Decimal(0), Decimal("0.00"), Decimal("0.00")
         else:
             # Pool too shallow for an orderly exit at this size: honour the operator override but
             # pessimistically (full 10% haircut) rather than pretending spot is achievable.
-            qty, fee = pos.quantity, sim.total_fee_usd if sim.success else Decimal("0.05")
+            qty, fee = sold, sim.total_fee_usd if sim.success else Decimal("0.05")
             exit_price = mark_price * Decimal("0.90")
             proceeds = quantize_usd(qty * exit_price)
-        cost_basis = pos.capital_committed
-        realised = quantize_usd(proceeds - cost_basis)
-        self.account.record_exit(
-            capital_returned=cost_basis, realised_pnl=realised, fee=fee, as_of=now
+        order = self.position_manager.apply_sale(
+            pos,
+            quantity=qty,
+            price=exit_price,
+            proceeds=proceeds,
+            fee=fee,
+            cost_basis=quantize_usd(pos.capital_committed * fraction),
+            close=fraction == 1,
+            reason=reason,
+            account=self.account,
+            requested_usd=size_usd,
+            mark_price=mark_price,
+            as_of=now,
         )
-        order = PaperOrder(
-            position_id=pos.position_id,
-            mint_address=pos.mint_address,
-            side=OrderSide.SELL,
-            order_type=OrderType.MARKET,
-            requested_size_usd=size_usd,
-            executed_size_usd=proceeds,
-            executed_price=exit_price,
-            executed_quantity=qty,
-            total_fees_usd=fee,
-            status="completed",
-            created_at=now,
-            executed_at=now,
-            details={"reason": "manual_exit"},
-        )
-        pos.exit_history.append(order)
-        pos.realised_pnl_usd = quantize_usd(pos.realised_pnl_usd + realised)
-        pos.total_fees_paid_usd = quantize_usd(pos.total_fees_paid_usd + fee)
-        pos.status = PositionStatus.CLOSED
-        pos.closed_at = now
-        pos.exit_reason = ExitReason.MANUAL_EXIT
-        pos.quantity = Decimal("0.00")
-        pos.capital_committed = Decimal("0.00")
-        pos.unrealised_pnl_usd = Decimal("0.00")
-        self.position_manager.open_positions.pop(position_id, None)
-        self.position_manager.positions_history.append(pos)
         return pos, order
+
+    def record_sale(
+        self,
+        position_id: str,
+        fill: ExecutionResult,
+        fraction: Decimal,
+        reason: ExitReason,
+        as_of: datetime | None = None,
+    ) -> tuple[PaperPosition, PaperOrder] | None:
+        """Record a sale the live venue made (or a write-off, with nothing received)."""
+        pos = self.position_manager.open_positions.get(position_id)
+        if pos is None:
+            return None
+        order = self.position_manager.apply_sale(
+            pos,
+            quantity=pos.quantity * fraction,
+            price=fill.executed_price,
+            proceeds=quantize_usd(fill.executed_size_usd),
+            fee=fill.total_fee_usd,
+            cost_basis=quantize_usd(pos.capital_committed * fraction),
+            close=fraction == 1,
+            reason=reason,
+            account=self.account,
+            requested_usd=quantize_usd(fill.executed_size_usd),
+            mark_price=pos.current_mark_price,
+            details=fill.assumptions_logged,
+            as_of=as_of or datetime.now(timezone.utc),
+        )
+        return pos, order
+
+    def adopt_position(self, proposal: TradeProposal, quantity: Decimal) -> PaperPosition:
+        """
+        Track tokens a real buy delivered but a crash kept from being recorded. The exact price
+        paid is unknown, so the approved size stands in for it.
+        """
+        cost = proposal.proposed_position_size_usd
+        self.account.record_spend(cost, as_of=proposal.proposal_timestamp)
+        self.account.reserve_capital(cost)
+        self.account.commit_entry(amount_committed=cost, fee=Decimal(0))
+        position = self.position_manager.open_position(
+            proposal_id=proposal.proposal_id,
+            mint_address=proposal.mint_address,
+            strategy_id=proposal.strategy_id,
+            entry_price=cost / quantity,
+            quantity=quantity,
+            capital_committed=cost,
+            exit_conditions=proposal.exit_conditions,
+            token_id=proposal.token_id,
+            as_of=proposal.proposal_timestamp,
+        )
+        position.live = self.live
+        return position
 
     def trigger_emergency_stop(self, reason: str = "Manual emergency stop") -> None:
         """Halt all new entries immediately."""

@@ -4,11 +4,9 @@ Evaluates qualifying decisions against concrete execution templates:
 - MomentumBreakoutStrategy: trades volume acceleration and price trend continuation with trailing stops.
 - LiquiditySurgeStrategy: trades deep pool liquidity events with bounded risk.
 """
-from abc import ABC, abstractmethod
-from datetime import datetime, timezone
-from decimal import Decimal
 import logging
-from typing import Any
+from abc import ABC, abstractmethod
+from datetime import datetime
 
 from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisionResult
 from app.trading.models import PortfolioSnapshot, TradeProposal
@@ -36,7 +34,6 @@ class BaseTradingStrategy(ABC):
         as_of: datetime | None = None,
     ) -> TradeProposal | None:
         """Evaluate strategy entry conditions and return a TradeProposal if triggered."""
-        pass
 
 
 class MomentumBreakoutStrategy(BaseTradingStrategy):

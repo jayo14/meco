@@ -165,60 +165,72 @@ export interface SystemHealth {
 
 const BASE_URL = "/api";
 
-async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, options);
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Every call carries the session cookie and the header the server requires on writes. */
+export async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE_URL}${url}`, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Miko": "1" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   if (!res.ok) {
-    const errorText = await res.text();
-    throw new Error(`API Error ${res.status}: ${errorText}`);
+    if (res.status === 401) window.dispatchEvent(new Event("miko:signed-out"));
+    const detail = await res.json().then((b) => b.detail, () => null);
+    const message =
+      typeof detail === "string" ? detail : detail?.[0]?.msg ?? `Request failed (${res.status})`;
+    throw new ApiError(res.status, message);
   }
   return res.json();
 }
 
 export const apiClient = {
-  getOverview: () => fetchJson<SystemOverview>(`${BASE_URL}/overview`),
+  getOverview: () => request<SystemOverview>(`/overview`),
   getDiscoveryTokens: (params?: { limit?: number; source?: string; risk?: string }) => {
     const searchParams = new URLSearchParams();
     if (params?.limit) searchParams.set("limit", String(params.limit));
     if (params?.source) searchParams.set("source", params.source);
     if (params?.risk) searchParams.set("risk", params.risk);
     const query = searchParams.toString() ? `?${searchParams.toString()}` : "";
-    return fetchJson<TokenSummary[]>(`${BASE_URL}/discovery${query}`);
+    return request<TokenSummary[]>(`/discovery${query}`);
   },
-  getTokenDetail: (mint: string) => fetchJson<TokenDetail>(`${BASE_URL}/tokens/${mint}`),
+  getTokenDetail: (mint: string) => request<TokenDetail>(`/tokens/${mint}`),
   getAgentInvestigations: (params?: { limit?: number; status?: string }) => {
     const searchParams = new URLSearchParams();
     if (params?.limit) searchParams.set("limit", String(params.limit));
     if (params?.status) searchParams.set("status", params.status);
     const query = searchParams.toString() ? `?${searchParams.toString()}` : "";
-    return fetchJson<AgentInvestigation[]>(`${BASE_URL}/agents/investigations${query}`);
+    return request<AgentInvestigation[]>(`/agents/investigations${query}`);
   },
   getDecisions: (params?: { limit?: number; outcome?: string }) => {
     const searchParams = new URLSearchParams();
     if (params?.limit) searchParams.set("limit", String(params.limit));
     if (params?.outcome) searchParams.set("outcome", params.outcome);
     const query = searchParams.toString() ? `?${searchParams.toString()}` : "";
-    return fetchJson<DecisionRecord[]>(`${BASE_URL}/decisions${query}`);
+    return request<DecisionRecord[]>(`/decisions${query}`);
   },
   getPaperPositions: (params?: { status?: string }) => {
     const query = params?.status ? `?status=${params.status}` : "";
-    return fetchJson<PaperPosition[]>(`${BASE_URL}/trading/positions${query}`);
+    return request<PaperPosition[]>(`/trading/positions${query}`);
   },
-  getPaperProposals: () => fetchJson<any[]>(`${BASE_URL}/trading/proposals`),
-  getResearchPerformance: () => fetchJson<any>(`${BASE_URL}/research/performance`),
+  getPaperProposals: () => request<any[]>(`/trading/proposals`),
+  getResearchPerformance: () => request<any>(`/research/performance`),
   getControlState: () =>
-    fetchJson<{
+    request<{
       is_discovery_paused: boolean;
       is_enrichment_paused: boolean;
       is_paper_trading_paused: boolean;
       emergency_stop_active: boolean;
       strategies: Record<string, boolean>;
-    }>(`${BASE_URL}/controls/state`),
-  getSystemHealth: () => fetchJson<SystemHealth>(`${BASE_URL}/health`),
+    }>(`/controls/state`),
+  getSystemHealth: () => request<SystemHealth>(`/health`),
   triggerInvestigation: (mint: string) =>
-    fetchJson<{ message: string; task_id?: string }>(`${BASE_URL}/agents/investigate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token_mint: mint }),
+    request<{ message: string; task_id?: string }>(`/agents/investigate`, "POST", {
+      token_mint: mint,
     }),
   executeControl: (command: {
     action: string;
@@ -227,26 +239,9 @@ export const apiClient = {
     parameters?: Record<string, any>;
     operator_notes?: string;
   }) =>
-    fetchJson<{ success: boolean; message?: string; [key: string]: any }>(
-      `${BASE_URL}/controls/execute`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(command),
-      }
+    request<{ success: boolean; message?: string; [key: string]: any }>(
+      `/controls/execute`,
+      "POST",
+      command
     ),
-  createTelemetryStream: (onMessage: (data: any) => void) => {
-    const es = new EventSource(`${BASE_URL}/stream/events`);
-    es.onmessage = (event) => {
-      try {
-        const parsed = JSON.parse(event.data);
-        onMessage(parsed);
-      } catch (err) {
-        console.error("Failed to parse SSE event:", err);
-      }
-    };
-    return es;
-  },
 };
-
-export const api = apiClient;

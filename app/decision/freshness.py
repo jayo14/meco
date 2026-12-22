@@ -3,7 +3,6 @@ Timestamp validation and data freshness evaluator for Meco Decision Engine.
 Ensures zero temporal leakage and rejects stale or incomplete critical information.
 """
 from datetime import datetime, timezone
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 

@@ -61,7 +61,10 @@ async def get_system_overview(db: AsyncSession = Depends(get_db)):
     acc = engine.account
     positions = engine.position_manager.all_active_positions()
     closed_count = await _count(
-        db, select(func.count(PaperPositionRecord.id)).where(PaperPositionRecord.status == "closed")
+        db, select(func.count(PaperPositionRecord.id)).where(
+            PaperPositionRecord.status == "closed",
+            PaperPositionRecord.live == system_state.paper_engine.live,
+        )
     )
     gate = engine.risk_gateway
     active = [s for s, on in system_state.active_strategies.items() if on]

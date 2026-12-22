@@ -1,19 +1,16 @@
 import asyncio
-from datetime import datetime, timezone
 import logging
-from typing import Any
 import uuid
+from datetime import datetime, timezone
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.agents.base import (
-    AgentConfig,
     AgentOutput,
     AgentStatus,
     BaseAgent,
-    FindingType,
     InvestigationContext,
 )
 from app.agents.llm.client import LLMClient

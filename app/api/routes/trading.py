@@ -1,6 +1,5 @@
 """Paper Trading Centre API. Every position here is SIMULATED; there is no live trading."""
 from datetime import datetime, timezone
-from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import desc, select
@@ -18,7 +17,7 @@ def _levels(entry: float, conditions: dict | None) -> tuple[float | None, float 
     """Stop-loss / first take-profit price from the position's real exit conditions."""
     c = conditions or {}
     try:
-        sl = float(((c.get("stop_loss") or {}).get("stop_loss_pct")))
+        sl = float((c.get("stop_loss") or {}).get("stop_loss_pct"))
         stop = entry * (1 - sl / 100.0)
     except (TypeError, ValueError):
         stop = None
@@ -33,13 +32,14 @@ def _levels(entry: float, conditions: dict | None) -> tuple[float | None, float 
 @router.get("/positions", response_model=list[PaperPositionItem])
 async def list_paper_positions(
     db: AsyncSession = Depends(get_db),
-    status: Optional[str] = Query(None, description="open, partially_exited, closed"),
+    status: str | None = Query(None, description="open, partially_exited, closed"),
     limit: int = Query(200, ge=1, le=1000),
 ):
     now = datetime.now(timezone.utc)
     stmt = (
         select(PaperPositionRecord, Token.symbol)
         .outerjoin(Token, Token.id == PaperPositionRecord.token_id)
+        .where(PaperPositionRecord.live == system_state.paper_engine.live)
         .order_by(desc(PaperPositionRecord.entry_time))
         .limit(limit)
     )
@@ -94,7 +94,12 @@ async def list_proposals(
     limit: int = Query(50, ge=1, le=200),
 ):
     """Trade proposals by status (pending by default), with any risk-gateway rejection reason."""
-    stmt = select(PaperProposalRecord).order_by(desc(PaperProposalRecord.proposal_timestamp)).limit(limit)
+    stmt = (
+        select(PaperProposalRecord)
+        .where(PaperProposalRecord.live == system_state.paper_engine.live)
+        .order_by(desc(PaperProposalRecord.proposal_timestamp))
+        .limit(limit)
+    )
     if status != "all":
         stmt = stmt.where(PaperProposalRecord.status == status)
     rows = (await db.execute(stmt)).scalars()

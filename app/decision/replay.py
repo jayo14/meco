@@ -4,12 +4,8 @@ Guarantees zero look-ahead bias by strictly filtering all observations,
 agent results, and state transitions to timestamps at or before evaluation time T.
 Ensures deterministic historical score reproducibility.
 """
-from datetime import datetime, timezone
 import logging
-from typing import Any
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import datetime, timezone
 
 from app.decision.config import DecisionEngineConfig, get_decision_config
 from app.decision.engine import DecisionEngine

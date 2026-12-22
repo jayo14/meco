@@ -12,8 +12,8 @@ Computes comprehensive risk-adjusted performance metrics across backtests:
   * By Market Regime
 - Markdown performance reporting comparing strategy against baseline benchmarks.
 """
-from dataclasses import asdict, dataclass, field
 import math
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from app.research.backtest import BacktestResult, SimulatedTrade
@@ -84,8 +84,10 @@ class QuantitativeReport:
             f"- **Net Profit:** `${self.net_profit_usd:+.2f}`",
             f"- **Total Friction & Fees:** `${self.total_fees_paid_usd:.2f}` (Fee Burden: `{self.fee_burden_pct:.1f}%`)",
             f"- **Max Portfolio Drawdown:** `{self.max_drawdown_pct:.2f}%`",
-            f"- **Sharpe Ratio:** `{f'{self.sharpe_ratio:.2f}' if self.sharpe_ratio is not None else 'N/A'}` | "
-            f"**Sortino Ratio:** `{f'{self.sortino_ratio:.2f}' if self.sortino_ratio is not None else 'N/A'}`",
+            (
+                f"- **Sharpe Ratio:** `{f'{self.sharpe_ratio:.2f}' if self.sharpe_ratio is not None else 'N/A'}` | "
+                f"**Sortino Ratio:** `{f'{self.sortino_ratio:.2f}' if self.sortino_ratio is not None else 'N/A'}`"
+            ),
             f"- **Average Holding Duration:** `{self.average_holding_duration_seconds:.0f}s`",
             "",
         ]
@@ -272,11 +274,9 @@ class PerformanceEvaluator:
         peak = curve[0][1] if curve else 10000.0
         max_dd_pct = 0.0
         for _, eq in curve:
-            if eq > peak:
-                peak = eq
+            peak = max(peak, eq)
             dd = ((peak - eq) / peak) * 100.0 if peak > 0 else 0.0
-            if dd > max_dd_pct:
-                max_dd_pct = dd
+            max_dd_pct = max(max_dd_pct, dd)
 
         # Risk-adjusted ratios
         sharpe = None

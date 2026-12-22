@@ -16,3 +16,8 @@ venv/
 data/
 frontend/node_modules
 frontend/dist
+
+signer/target
+
+signer.env
+backups

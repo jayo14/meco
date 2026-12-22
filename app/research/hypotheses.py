@@ -1,9 +1,7 @@
-from dataclasses import asdict
-from typing import Any, Callable
+from collections.abc import Callable
 
 from app.database.models import MarketObservation, Signal
 from app.research.audit import calculate_mean
-from app.research.features import extract_signal_features
 from app.research.models import HypothesisResult, PaperTradeResult
 from app.research.simulation import ExecutionConfig, simulate_paper_trade
 

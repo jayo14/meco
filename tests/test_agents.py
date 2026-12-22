@@ -1,37 +1,27 @@
 import asyncio
 from datetime import datetime, timezone
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
-import uuid
 
 import pytest
 
 from app.agents.base import (
     AgentConfig,
-    AgentFinding,
     AgentOutput,
     AgentStatus,
     BaseAgent,
-    EvidenceItem,
     FindingType,
-    HardRiskCondition,
     InvestigationContext,
     RetryPolicy,
-    SoftWarning,
 )
 from app.agents.llm import (
     LLMClient,
     LLMConfig,
-    RESEARCH_AGENT_PROMPT_V1,
-    RISK_AGENT_PROMPT_V1,
-    SanitizedContent,
     sanitize_untrusted_text,
     wrap_untrusted_data,
 )
 from app.agents.market_agent import (
     MarketAnalysisAgent,
     calculate_amm_price_impact,
-    calculate_snapshot_volatility,
 )
 from app.agents.models import TokenInvestigationRequest
 from app.agents.orchestrator import AgentOrchestrator
@@ -39,7 +29,6 @@ from app.agents.research_agent import ResearchAgent
 from app.agents.risk_agent import RiskAgent
 from app.agents.social_agent import SocialIntelligenceAgent
 from app.database.models import AgentInvestigationResult, Token, TokenInvestigation
-
 
 # ==============================================================================
 # In-Memory Async Session Mock for Agent Orchestration Testing
@@ -210,7 +199,6 @@ async def test_research_agent_standalone():
     # Check finding categorizations
     facts = output.facts()
     observations = output.observations()
-    inferences = output.inferences()
 
     assert any("Token Identity Registered" in f.title for f in facts)
     assert any("Public Project Presence" in f.title for f in facts)
@@ -524,9 +512,9 @@ async def test_llm_provider_failure_graceful_degradation():
         prompt_version="test_v1",
     )
 
-    # Should have degraded to MockLLMProvider and returned parsed output with degradation note
-    assert resp.parsed is not None
-    assert "Degraded fallback" in (resp.error or "")
+    # A failed call reports the error and invents nothing
+    assert resp.parsed is None
+    assert resp.error
 
 
 # ==============================================================================
@@ -665,7 +653,7 @@ async def test_orchestrator_partial_completion_on_agent_failure():
             mint_address=mint,
             requested_agents=["research", "failing_agent"],
         )
-        handoff = await orchestrator.investigate_token(fake_session, req)
+        await orchestrator.investigate_token(fake_session, req)
 
     stored_inv = next(iter(fake_session.db_state["investigations"].values()))
     assert stored_inv.status == "partial"

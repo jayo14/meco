@@ -3,8 +3,7 @@ Wallet and Deployer Risk Dimension Evaluator.
 Measures insider concentration, whale dominance, deployer track record, and cabal risk.
 Note: In this dimension, a higher score represents HIGHER RISK (danger).
 """
-from datetime import datetime, timezone
-from typing import Any
+from datetime import datetime
 
 from app.agents.base import EvidenceItem
 from app.decision.config import DecisionEngineConfig
@@ -90,7 +89,6 @@ class WalletDeployerRiskEvaluator(BaseDimensionEvaluator):
                 )
             )
         else:
-            total_deployed = int(deployer.get("total_deployed_tokens") or 1)
             # Fresh new deployer has mild uncertainty (30 pts); seasoned clean deployer lower (15 pts)
             track_risk = max(10.0, min(80.0, 30.0 + (wash_score * 50.0)))
         components["deployer_history_risk"] = round(track_risk, 2)

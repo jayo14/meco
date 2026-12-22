@@ -1,0 +1,7 @@
+[lint]
+# Long-running loops must survive any one failure, and they log what they catch.
+ignore = ["BLE001", "S110"]
+
+[lint.flake8-bugbear]
+# FastAPI declares dependencies as argument defaults.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Query", "fastapi.Security"]

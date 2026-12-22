@@ -33,7 +33,7 @@ async def get_token_intelligence(mint_address: str, db: AsyncSession = Depends(g
     if token is None:
         raise HTTPException(status_code=404, detail=f"Token {mint_address} has not been discovered by Meco.")
 
-    latest = lambda model, ts_col: select(model).where(model.token_id == token.id).order_by(desc(ts_col)).limit(1)  # noqa: E731
+    latest = lambda model, ts_col: select(model).where(model.token_id == token.id).order_by(desc(ts_col)).limit(1)
     snap = _first(await db.execute(latest(TokenMarketSnapshot, TokenMarketSnapshot.observed_at)))
     first_snap = _first(
         await db.execute(

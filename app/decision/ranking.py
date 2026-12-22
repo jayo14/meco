@@ -4,7 +4,8 @@ Ranks evaluated tokens deterministically while preserving strict separation
 between risk and opportunity.
 """
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+
+from pydantic import BaseModel, ConfigDict
 
 from app.decision.models import DecisionOutcome, TokenDecisionResult
 

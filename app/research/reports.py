@@ -15,7 +15,6 @@ def format_executive_summary_markdown(
     mfe = outcomes_stats.get("mfe", {})
     mae = outcomes_stats.get("mae", {})
     tmfe = outcomes_stats.get("time_to_mfe_seconds", {})
-    tmae = outcomes_stats.get("time_to_mae_seconds", {})
     post_dd = outcomes_stats.get("post_peak_drawdown", {})
     th = outcomes_stats.get("threshold_hits", {})
     sample_size = outcomes_stats.get("sample_size", 0)
@@ -24,7 +23,7 @@ def format_executive_summary_markdown(
         "# Meco Quantitative Research Report: Executive Summary",
         "",
         f"**Date Generated:** {audit.generated_at}",
-        f"**Dataset Window:** 2026-10-02 to 2026-10-05 (4 Days)",
+        "**Dataset Window:** 2026-10-02 to 2026-10-05 (4 Days)",
         f"**Total Captured Signals:** {audit.total_signals} ({audit.unique_tokens} unique token mints)",
         f"**Clean Evaluated Signals:** {sample_size} (excluding test calls, unliquid pools, and anomaly #103)",
         "",

@@ -4,7 +4,6 @@ Evaluates binary, non-negotiable safety guardrails that immediately reject token
 regardless of high social hype or strong short-term price momentum.
 """
 from datetime import datetime, timezone
-from typing import Any
 
 from app.agents.base import EvidenceItem
 from app.decision.config import HardRiskRuleConfig
@@ -87,6 +86,26 @@ def evaluate_hard_risk_rules(
                     details={"is_honeypot": True},
                 )
             )
+
+    # 3b. Token-2022 controls that let the issuer take tokens or block selling
+    blocking = list(sec.get("blocking_extensions") or [])
+    if sec.get("permanent_delegate"):
+        blocking.append("permanent_delegate")
+    if blocking:
+        violations.append(
+            HardRiskViolation(
+                rule_code="HR-DANGEROUS-TOKEN-EXTENSION",
+                description=f"Issuer keeps control over holders' tokens: {', '.join(blocking)}.",
+                severity="critical",
+                evidence=EvidenceItem(
+                    source="security_profile",
+                    timestamp=eval_time,
+                    reference=f"mint:{input_data.mint_address}",
+                    details={"extensions": blocking},
+                ),
+                details={"extensions": blocking},
+            )
+        )
 
     # 4. Minimum Liquidity Check
     liq_usd = float(pool.get("liquidity_usd") or 0.0)

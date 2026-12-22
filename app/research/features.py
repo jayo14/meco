@@ -152,7 +152,6 @@ def analyze_feature_vs_outcomes(
         })
 
     # Correlations
-    all_x = [p[0] for p in paired]
     all_t300 = [
         (p[0], p[1].returns_by_target[300])
         for p in paired
