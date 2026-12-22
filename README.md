@@ -180,8 +180,8 @@ Meco is hardened for continuous 24/7 VPS operation on resource-constrained Linux
   Measures process RSS memory footprint, system RAM headroom, database disk size, pool connection usage, and RPC latency.
 - **Automated Backup & Recovery:**
   ```bash
-  python -m scripts.backup_db                      # Manual compressed backup (.sql.gz)
-  python -m scripts.backup_db --restore <dump>     # Verified disaster recovery restore
+  docker compose exec backup sh /scripts/backup.sh          # Back up now
+  docker compose exec backup sh /scripts/restore_drill.sh   # Prove it restores (see docs/RUNBOOK.md)
   ```
 - **Security & Log Redaction:**
   Automated regex redaction strips database passwords, private keys, Bearer tokens, Telegram hashes, and LLM API keys before writing to logs. All control operations require token authentication.

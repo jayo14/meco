@@ -109,6 +109,10 @@ then set `LIVE_TRADING=false`. With it off, nothing watches positions bought wit
 **Always pass `--profile live`** to `docker compose` once you are live, updates included. If the app
 finds real positions open and no signer, it stops and retries rather than leave them unwatched.
 
+## Backups and problems
+The database is backed up daily to `./backups`. [RUNBOOK.md](RUNBOOK.md) covers restoring,
+stopping everything and the two drills to run after setup.
+
 ## Model reviews
 The rules decide and enter without waiting for a model. The analysts, critic and orchestrator then
 review each approved trade and can only block, shrink or exit it. With no model, or if it fails or

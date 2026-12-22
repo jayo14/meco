@@ -37,6 +37,12 @@ the Money screen and the audit log. Differences from the plan: live trading is s
 tested against a stand-in chain and recorded Jupiter transactions. Not yet done: one tiny round trip
 on mainnet with the owner's SOL, and a real Phantom deposit.
 
+**Batch 6 is done** (2026-12-22). Learning from every judged coin with a filter that must earn the
+right to block, Stop wired through to the signer, a security pass, CI, daily backups and a runbook.
+The restore and kill-switch drills pass in tests; run both once on the VPS. Not done: merging the
+`signals` and `tokens` paths (a data migration with no change in behaviour, too risky this close to
+release).
+
 ## Honest expectation for Dec 31
 Autonomous **practice** trading with a usable web client is achievable. Live trading with tiny
 caps is possible but tight. Profit is not something the schedule can deliver: by Dec 31 there will

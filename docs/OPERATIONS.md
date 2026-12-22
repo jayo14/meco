@@ -179,32 +179,10 @@ curl -i http://localhost:8000/api/health
 ### 6.1 Historical Data Policy
 **Strict Policy:** Never purge historical discovery events, price observations, agent outputs, or trade proposals. Historical data is the ground truth needed for quantitative research, backtesting, and model retraining. Database storage overhead is minimal (~10-20 MB per 100k signals).
 
-### 6.2 Manual Database Backup
-To take an immediate compressed snapshot:
-```bash
-.venv/bin/python -m scripts.backup_db --output-dir /opt/meco/backups
-```
-This utility:
-1. Executes `pg_dump` with transaction consistency.
-2. Compresses output into `.sql.gz`.
-3. Verifies archive integrity with `gzip -t`.
-4. Prunes backups older than the retention period (default: 7 days).
-
-### 6.3 Disaster Recovery Restore Procedure
-To restore from a backup archive:
-```bash
-# 1. Stop services to prevent database write collisions
-sudo systemctl stop meco.service meco-telegram.service
-
-# 2. Restore database from archive
-.venv/bin/python -m scripts.backup_db --restore /opt/meco/backups/meco_backup_20261122_030000.sql.gz --dbname meco
-
-# 3. Verify database tables and schema
-.venv/bin/alembic current
-
-# 4. Restart services
-sudo systemctl start meco.service meco-telegram.service
-```
+### 6.2 Backup and restore
+See [RUNBOOK.md](RUNBOOK.md) for Docker. On a systemd host, `systemd/meco-backup.timer` runs
+`scripts/backup.sh` daily; `scripts/restore_drill.sh` proves the newest copy restores. Both use the
+usual `PGHOST`, `PGUSER` and `PGDATABASE` variables, with the password in `~/.pgpass`.
 
 ---
 

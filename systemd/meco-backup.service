@@ -8,8 +8,10 @@ Type=oneshot
 User=meco
 Group=meco
 WorkingDirectory=/home/meco/meco
-EnvironmentFile=/home/meco/meco/.env
-ExecStart=/home/meco/meco/.venv/bin/python -m scripts.backup_db --create --rotate --retention-days 14 --dir /home/meco/meco/backups
+# The password comes from ~meco/.pgpass, so it is never on a command line.
+Environment=PGHOST=127.0.0.1 PGUSER=postgres PGDATABASE=meco
+Environment=BACKUP_DIR=/home/meco/meco/backups
+ExecStart=/bin/sh /home/meco/meco/scripts/backup.sh
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=meco-backup

@@ -54,6 +54,25 @@ services:
     volumes:
       - telethon_session:/app/data
 
+  # A compressed copy of the database every day in ./backups, kept for two weeks.
+  backup:
+    image: postgres:15-alpine
+    container_name: meco_backup
+    restart: unless-stopped
+    command: ["sh", "/scripts/backup.sh", "daily"]
+    environment:
+      - PGHOST=db
+      - PGUSER=postgres
+      - PGPASSWORD=postgres
+      - PGDATABASE=meco
+      - BACKUP_DIR=/backups
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+
   db:
     image: postgres:15-alpine
     container_name: meco_db
