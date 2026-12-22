@@ -379,6 +379,29 @@ class PaperTradingEngine:
         )
         return pos, order
 
+    def adopt_position(self, proposal: TradeProposal, quantity: Decimal) -> PaperPosition:
+        """
+        Track tokens a real buy delivered but a crash kept from being recorded. The exact price
+        paid is unknown, so the approved size stands in for it.
+        """
+        cost = proposal.proposed_position_size_usd
+        self.account.record_spend(cost, as_of=proposal.proposal_timestamp)
+        self.account.reserve_capital(cost)
+        self.account.commit_entry(amount_committed=cost, fee=Decimal("0"))
+        position = self.position_manager.open_position(
+            proposal_id=proposal.proposal_id,
+            mint_address=proposal.mint_address,
+            strategy_id=proposal.strategy_id,
+            entry_price=cost / quantity,
+            quantity=quantity,
+            capital_committed=cost,
+            exit_conditions=proposal.exit_conditions,
+            token_id=proposal.token_id,
+            as_of=proposal.proposal_timestamp,
+        )
+        position.live = self.live
+        return position
+
     def trigger_emergency_stop(self, reason: str = "Manual emergency stop") -> None:
         """Halt all new entries immediately."""
         self.risk_gateway.trigger_emergency_stop(reason)

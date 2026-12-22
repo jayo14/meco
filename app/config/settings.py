@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     db_pool_timeout: float = 30.0
     db_pool_pre_ping: bool = True
 
-    # Autonomous paper-trading pipeline (simulation only; there is no live trading path)
+    # Autonomous trading pipeline (practice unless live_trading is set)
     enable_pipeline: bool = True
     enable_paper_trading: bool = True
     paper_starting_capital_usd: float = 10000.0
@@ -69,6 +69,12 @@ class Settings(BaseSettings):
     pipeline_monitor_interval: float = 2.0
     pipeline_batch_size: int = 5
     pipeline_max_token_age_seconds: int = 6 * 3600
+
+    # Real money. Needs the signer, and an owner signed in once. See docs/DEPLOY.md.
+    live_trading: bool = False
+    signer_socket: str | None = None
+    live_buy_slippage_bps: int = 1000
+    live_sell_slippage_bps: int = 2000
 
     # Security & API settings
     api_auth_token: str | None = None

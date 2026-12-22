@@ -26,6 +26,7 @@ from app.discovery.pumpportal import PumpPortalDiscoveryAdapter
 from app.discovery.solana_rpc import SolanaRpcDiscoveryAdapter
 from app.intelligence.orchestrator import TokenIntelligenceOrchestrator
 from app.market.jupiter import JupiterClient
+from app.trading.live_setup import build_venue
 from app.market.observer import recover_pending_observations
 from app.security.redaction import setup_secure_logging
 from app.telegram.bot import TelegramBot
@@ -152,6 +153,8 @@ async def run_supervisor(
         if run_pipeline:
             async with SessionLocal() as session:
                 llm = await build_llm_client(session, (settings.api_auth_token or "").strip())
+                jupiter = JupiterClient(settings.jupiter_api_key)  # one rate limit for both uses
+                venue = await build_venue(session, settings, jupiter)
             pipeline = TradingPipeline(
                 SessionLocal,
                 system_state.paper_engine,
@@ -165,9 +168,10 @@ async def run_supervisor(
                     enable_trading=settings.enable_paper_trading,
                 ),
                 reviewer=TradeReviewer(llm),
+                venue=venue,
                 route_check=(
                     RoundTripCheck(
-                        JupiterClient(settings.jupiter_api_key),
+                        jupiter,
                         probe_sol=settings.sell_check_probe_sol,
                         max_loss_pct=settings.max_round_trip_loss_pct,
                     )

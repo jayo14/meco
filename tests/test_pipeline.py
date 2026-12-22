@@ -144,7 +144,7 @@ async def enriched_token():
         await s.commit()
 
 
-def make_pipeline(mint, pairs, engine=None, **cfg):
+def make_pipeline(mint, pairs, engine=None, venue=None, **cfg):
     calls = {"n": 0}
 
     async def fetch(m):
@@ -155,7 +155,7 @@ def make_pipeline(mint, pairs, engine=None, **cfg):
         return v
 
     p = TradingPipeline(SessionLocal, engine or PaperTradingEngine(Decimal("10000")), pairs_fetcher=fetch,
-                        config=PipelineConfig(batch_size=50, **cfg))
+                        venue=venue, config=PipelineConfig(batch_size=50, **cfg))
     return p, calls
 
 

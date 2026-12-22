@@ -161,6 +161,37 @@ class PersistenceManager:
         await session.commit()
 
     @classmethod
+    async def submitted_proposals(cls, session: AsyncSession) -> list[TradeProposal]:
+        """Real buys that were sent but never recorded as filled or failed."""
+        rows = await session.execute(
+            select(PaperProposalRecord).where(
+                PaperProposalRecord.live,
+                PaperProposalRecord.status == ProposalStatus.SUBMITTED.value,
+            )
+        )
+        return [
+            TradeProposal(
+                proposal_id=r.id,
+                live=True,
+                mint_address=r.mint_address,
+                token_id=r.token_id,
+                strategy_id=r.strategy_id,
+                strategy_version=r.strategy_version,
+                decision_id=r.decision_id,
+                proposed_entry_price=Decimal(str(r.proposed_entry_price)),
+                proposed_position_size_usd=quantize_usd(Decimal(str(r.proposed_position_size_usd))),
+                expected_slippage_pct=Decimal(str(r.expected_slippage_pct)),
+                max_acceptable_price_impact_pct=Decimal(str(r.max_acceptable_price_impact_pct)),
+                exit_conditions=ExitConditions(**(r.exit_conditions or {})),
+                risk_assessment=r.risk_assessment or {},
+                proposal_timestamp=r.proposal_timestamp,
+                proposal_expiration=r.proposal_expiration,
+                status=ProposalStatus(r.status),
+            )
+            for r in rows.scalars().all()
+        ]
+
+    @classmethod
     async def save_portfolio_snapshot(cls, session: AsyncSession, snapshot: PortfolioSnapshot) -> None:
         """Persist a PortfolioSnapshotRecord."""
         record = PortfolioSnapshotRecord(
@@ -334,7 +365,9 @@ class PersistenceManager:
         # The daily spend limit must survive restarts too.
         midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         spent_stmt = select(PaperProposalRecord.proposed_position_size_usd).where(
-            PaperProposalRecord.status == ProposalStatus.EXECUTED.value,
+            PaperProposalRecord.status.in_(
+                [ProposalStatus.EXECUTED.value, ProposalStatus.SUBMITTED.value]
+            ),
             PaperProposalRecord.live == engine.live,
             PaperProposalRecord.proposal_timestamp >= midnight,
         )

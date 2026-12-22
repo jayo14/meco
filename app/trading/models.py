@@ -57,6 +57,7 @@ class ExitReason(str, Enum):
     MANUAL_EXIT = "manual_exit"
     REVIEW_VETO = "review_veto"
     REVIEW_SHRINK = "review_shrink"
+    MISSING_FROM_WALLET = "missing_from_wallet"
 
 
 class StopLossConfig(BaseModel):
