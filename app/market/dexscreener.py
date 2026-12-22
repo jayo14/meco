@@ -49,6 +49,24 @@ class MarketPair:
     pair_created_at: int | None
 
 
+async def get_prices(token_addresses: list[str]) -> dict[str, float]:
+    """USD price of each token's deepest pool. Tokens without a market are left out."""
+    deepest: dict[str, tuple[float, float]] = {}
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        for start in range(0, len(token_addresses), 30):
+            await _limiter.wait()
+            batch = ",".join(token_addresses[start:start + 30])
+            response = await client.get(f"{DEXSCREENER_BASE_URL}/tokens/v1/solana/{batch}")
+            response.raise_for_status()  # a failed lookup must not look like "no market"
+            for pair in response.json() or []:
+                mint = (pair.get("baseToken") or {}).get("address")
+                price = pair.get("priceUsd")
+                depth = float((pair.get("liquidity") or {}).get("usd") or 0.0)
+                if mint and price and depth >= deepest.get(mint, (-1.0, 0.0))[0]:
+                    deepest[mint] = (depth, float(price))
+    return {mint: price for mint, (_, price) in deepest.items()}
+
+
 async def get_token_pairs(token_address: str) -> list[MarketPair]:
     """
     Fetch market pairs for a Solana token from DEX Screener.

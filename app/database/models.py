@@ -1593,3 +1593,27 @@ class AuditLogRecord(Base):
     actor: Mapped[str] = mapped_column(String(64))
     action: Mapped[str] = mapped_column(String(32))
     details: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class LearningSample(Base):
+    """A coin as it looked when judged, and what buying it then would have returned."""
+
+    __tablename__ = "learning_samples"
+    __table_args__ = (
+        Index(
+            "ix_learning_samples_waiting",
+            "id",
+            postgresql_where=text("net_return_pct IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mint_address: Mapped[str] = mapped_column(String(64), index=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    entry_price: Mapped[float] = mapped_column(Float)
+    features: Mapped[dict] = mapped_column(JSON)
+    candidate: Mapped[bool] = mapped_column(Boolean)
+    model_id: Mapped[str | None] = mapped_column(String(64))
+    model_approved: Mapped[bool | None] = mapped_column(Boolean)
+    net_return_pct: Mapped[float | None] = mapped_column(Float)

@@ -17,6 +17,7 @@ from app.api.routes.controls import router as controls_router
 from app.api.routes.decisions import router as decisions_router
 from app.api.routes.discovery import router as discovery_router
 from app.api.routes.health import router as health_router
+from app.api.routes.learning import router as learning_router
 from app.api.routes.limits import router as limits_router
 from app.api.routes.overview import router as overview_router
 from app.api.routes.research import router as research_router
@@ -99,6 +100,7 @@ def create_app() -> FastAPI:
         controls_router,
         limits_router,
         wallet_router,
+        learning_router,
         settings_router,
         calls_router,
         stream_router,

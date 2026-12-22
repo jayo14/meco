@@ -25,6 +25,7 @@ from app.discovery.models import NormalizedDiscoveryEvent
 from app.discovery.pumpportal import PumpPortalDiscoveryAdapter
 from app.discovery.solana_rpc import SolanaRpcDiscoveryAdapter
 from app.intelligence.orchestrator import TokenIntelligenceOrchestrator
+from app.learning.service import Learner
 from app.market.jupiter import JupiterClient
 from app.market.observer import recover_pending_observations
 from app.security.redaction import setup_secure_logging
@@ -169,6 +170,7 @@ async def run_supervisor(
                 ),
                 reviewer=TradeReviewer(llm),
                 venue=venue,
+                learner=Learner(SessionLocal),
                 route_check=(
                     RoundTripCheck(
                         jupiter,

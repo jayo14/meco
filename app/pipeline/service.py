@@ -45,6 +45,7 @@ from app.decision.engine import DecisionEngine
 from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisionResult
 from app.intelligence.lifecycle import TokenLifecycleState
 from app.intelligence.liquidity import capture_token_liquidity_snapshot
+from app.learning.service import Learner
 from app.market.dexscreener import MarketPair, get_token_pairs
 from app.market.snapshot import select_primary_pair
 from app.trading.accounting import quantize_usd
@@ -136,6 +137,7 @@ class TradingPipeline:
         route_check: RouteCheck | None = None,
         reviewer: TradeReviewer | None = None,
         venue: LiveVenue | None = None,
+        learner: Learner | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.engine = engine
@@ -146,6 +148,7 @@ class TradingPipeline:
             llm_client=LLMClient(LLMConfig(provider="none"))
         )
         self.reviewer = reviewer
+        self.learner = learner
         # With a venue, orders are real; without one they are simulated by the engine.
         self.venue = venue
         engine.live = venue is not None
@@ -188,6 +191,11 @@ class TradingPipeline:
             asyncio.create_task(self._loop(self.run_monitor_cycle, self.config.monitor_interval, "monitor")),
             asyncio.create_task(self._loop(self.snapshot_portfolio, self.config.snapshot_interval, "snapshot")),
         ]
+        if self.learner is not None:
+            self._tasks += [
+                asyncio.create_task(self._loop(self.learner.track, 30.0, "outcomes")),
+                asyncio.create_task(self._loop(self.learner.refresh, 900.0, "training")),
+            ]
         logger.info(
             "Trading pipeline started (trading=%s, strategies=%s).",
             self.config.enable_trading,
@@ -336,14 +344,31 @@ class TradingPipeline:
         self.stats.decisions_by_outcome[key] = self.stats.decisions_by_outcome.get(key, 0) + 1
         self._log("INFO", f"Decision {key} for {mint[:10]}… (confidence {decision.confidence:.2f})")
 
+        blocked = await self._record_for_learning(token_input, decision)
+
         # 3. Paper trade only on a candidate outcome
-        if (
+        if blocked:
+            self._log("INFO", f"Skipped {mint[:10]}…: calls like this have lost money.")
+        elif (
             decision.outcome == DecisionOutcome.PAPER_TRADE_CANDIDATE
             and self.config.enable_trading
             and not self._trading_paused()
         ):
             await self._enter_with_review(decision, token_input)
         return decision
+
+    async def _record_for_learning(
+        self, token_input: TokenDecisionInput, decision: TokenDecisionResult
+    ) -> bool:
+        """True if the learned filter blocks this buy. A fault here never stops trading."""
+        if self.learner is None:
+            return False
+        try:
+            return await self.learner.observe(token_input, decision)
+        except Exception as exc:
+            self._record_error(f"learning from {decision.mint_address[:10]}…: {exc}")
+            logger.exception("Could not record %s for learning", decision.mint_address)
+            return False
 
     # ------------------------------------------------------------------ slow path
 

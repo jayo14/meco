@@ -400,3 +400,24 @@ async def test_daily_spend_limit_blocks_entries(enriched_token):
     pipe.engine.risk_gateway.config.max_daily_spend_usd = Decimal(1)
     await pipe.run_decision_cycle(only_mints=[mint])
     assert not pipe.engine.position_manager.all_active_positions()
+
+
+async def test_the_learned_filter_can_only_stop_a_buy(enriched_token):
+    _, mint = enriched_token
+    hot = [make_pair(mint, vol5=90000.0, buys=400, sells=40, ch5=45.0, liq=150000.0)]
+
+    class Blocks:
+        async def observe(self, token_input, decision):
+            return True
+
+    class Broken:
+        async def observe(self, token_input, decision):
+            raise RuntimeError("database gone")
+
+    pipe, _ = make_pipeline(mint, hot)
+    pipe.learner = Blocks()
+    await pipe.run_decision_cycle([mint])
+    assert pipe.engine.position_manager.all_active_positions() == []
+
+    pipe.learner = Broken()
+    assert await pipe._record_for_learning(None, type("D", (), {"mint_address": mint})) is False
