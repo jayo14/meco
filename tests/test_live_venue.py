@@ -24,7 +24,10 @@ class Wallet:
 
     async def call(self, cmd, **fields):
         if cmd == "status":
-            return {"address": WALLET, "balance": self.lamports}
+            limits = {"max_per_trade": SOL // 20, "max_daily_spend": SOL // 2, "fee_reserve": SOL // 50}
+            return {
+                "address": WALLET, "balance": self.lamports, "limits": limits, "spent_today": 0
+            }
         if cmd in ("buy", "sell"):
             if self.refuses:
                 raise SignerError(self.refuses)
@@ -126,3 +129,10 @@ async def test_selling_a_token_that_is_not_there_fails():
 async def test_an_absent_signer_is_reported(tmp_path):
     with pytest.raises(SignerError):
         await SignerClient(str(tmp_path / "none.sock")).call("status")
+
+
+async def test_the_largest_buy_follows_the_signer_limits():
+    wallet = Wallet()
+    assert await venue(wallet).max_buy_usd() == Decimal("9.90")  # 0.05 SOL at $200, less 1%
+    wallet.lamports = SOL // 50  # only the fee reserve is left
+    assert await venue(wallet).max_buy_usd() == 0

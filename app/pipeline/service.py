@@ -65,6 +65,8 @@ from app.trading.route_check import RouteVerdict
 logger = logging.getLogger("meco.pipeline")
 
 SELL_RETRY_SECONDS = 30.0
+# Practice assumes a large account. A real wallet starts small; below this, fees dominate.
+LIVE_MIN_TRADE_USD = Decimal("2")
 
 PairsFetcher = Callable[[str], Awaitable[list[MarketPair]]]
 RouteCheck = Callable[[str], Awaitable[RouteVerdict]]
@@ -147,6 +149,8 @@ class TradingPipeline:
         # With a venue, orders are real; without one they are simulated by the engine.
         self.venue = venue
         engine.live = venue is not None
+        if venue is not None:
+            engine.sizer.config.min_position_size_usd = LIVE_MIN_TRADE_USD
         self._in_flight = 0  # real swaps whose outcome is not yet in the ledger
         self._selling: set[str] = set()
         self._retry_sell_at: dict[str, float] = {}
@@ -552,7 +556,13 @@ class TradingPipeline:
         self, proposal: TradeProposal, liquidity: Decimal
     ) -> PaperPosition | None:
         await self._sync_cash()
+        proposal.proposed_position_size_usd = min(
+            proposal.proposed_position_size_usd, await self.venue.max_buy_usd()
+        )
         now = datetime.now(timezone.utc)
+        if proposal.proposed_position_size_usd < LIVE_MIN_TRADE_USD:
+            self._log("WARNING", "Skipped a buy: the wallet or its limits leave too little to trade.")
+            return None
         if self.engine.approve_entry(proposal.proposal_id, liquidity, now) is None:
             return None
         # Saved before anything is sent, so a crash cannot lose track of the money.

@@ -15,10 +15,14 @@ class Venue:
         self.fills, self.unknown = fills, unknown
         self.held: dict[str, int] = {}
         self.buys = 0
+        self.max_buy = Decimal("1000")
         self.sells: list[tuple[str, Decimal]] = []
 
     async def wallet_usd(self):
         return self.cash
+
+    async def max_buy_usd(self):
+        return self.max_buy
 
     async def holdings(self):
         return set(self.held)
@@ -95,6 +99,26 @@ async def test_a_real_entry_and_exit_go_through_the_venue_and_the_ledger(enriche
     await pipe.close_position_now(position.position_id)
     assert venue.sells == [(mint, Decimal("1"))] and not _positions(pipe, mint)
     assert pipe.engine.reconcile_accounting()[0]
+
+
+async def test_a_real_buy_is_trimmed_to_what_the_signer_accepts(enriched_token):
+    venue = Venue("1000")
+    venue.max_buy = Decimal("7.50")
+    pipe, mint = await _enter(enriched_token, venue)
+
+    [position] = _positions(pipe, mint)
+    assert position.capital_committed == Decimal("7.50")
+    await pipe.close_position_now(position.position_id)
+
+
+async def test_a_small_real_wallet_still_trades_in_small_sizes(enriched_token):
+    venue = Venue("100")
+    venue.max_buy = Decimal("9.90")
+    pipe, mint = await _enter(enriched_token, venue)
+
+    [position] = _positions(pipe, mint)
+    assert Decimal("2") <= position.capital_committed <= Decimal("9.90")
+    await pipe.close_position_now(position.position_id)
 
 
 async def test_a_failed_buy_gives_the_money_back(enriched_token):

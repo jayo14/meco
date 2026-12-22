@@ -7,7 +7,7 @@ negative, the wallet's own balances decide.
 import asyncio
 import logging
 import time
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 
 from solana.rpc.commitment import Confirmed
 from solana.rpc.models import TokenAccountOpts
@@ -70,6 +70,18 @@ class LiveVenue:
 
     async def wallet_usd(self) -> Decimal:
         return Decimal(await self.lamports()) / LAMPORTS_PER_SOL * await self.sol_usd()
+
+    async def max_buy_usd(self) -> Decimal:
+        """The largest buy the signer would accept now, a little under to absorb price moves."""
+        status = await self.signer.call("status")
+        limits = status["limits"]
+        lamports = min(
+            limits["max_per_trade"],
+            limits["max_daily_spend"] - status["spent_today"],
+            status["balance"] - limits["fee_reserve"],
+        )
+        value = Decimal(max(lamports, 0)) / LAMPORTS_PER_SOL * await self.sol_usd()
+        return (value * Decimal("0.99")).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
 
     async def _accounts(self, opts: TokenAccountOpts) -> list[dict]:
         reply = await self.rpc().get_token_accounts_by_owner_json_parsed(
