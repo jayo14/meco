@@ -49,22 +49,44 @@ class MarketPair:
     pair_created_at: int | None
 
 
+BATCH_SIZE = 30
+
+
 async def get_prices(token_addresses: list[str]) -> dict[str, float]:
-    """USD price of each token's deepest pool. Tokens without a market are left out."""
+    """
+    USD price of each token's deepest pool. A token left out has no price here, which is not
+    proof that it has no market: confirm with get_token_pairs before concluding that.
+    """
     deepest: dict[str, tuple[float, float]] = {}
     async with httpx.AsyncClient(timeout=10.0) as client:
-        for start in range(0, len(token_addresses), 30):
-            await _limiter.wait()
-            batch = ",".join(token_addresses[start:start + 30])
-            response = await client.get(f"{DEXSCREENER_BASE_URL}/tokens/v1/solana/{batch}")
-            response.raise_for_status()  # a failed lookup must not look like "no market"
-            for pair in response.json() or []:
-                mint = (pair.get("baseToken") or {}).get("address")
-                price = pair.get("priceUsd")
-                depth = float((pair.get("liquidity") or {}).get("usd") or 0.0)
-                if mint and price and depth >= deepest.get(mint, (-1.0, 0.0))[0]:
-                    deepest[mint] = (depth, float(price))
+        for start in range(0, len(token_addresses), BATCH_SIZE):
+            wanted = token_addresses[start:start + BATCH_SIZE]
+            while wanted:
+                await _limiter.wait()
+                response = await client.get(
+                    f"{DEXSCREENER_BASE_URL}/tokens/v1/solana/{','.join(wanted)}"
+                )
+                response.raise_for_status()
+                pairs = response.json() or []
+                for pair in pairs:
+                    mint = (pair.get("baseToken") or {}).get("address")
+                    price = pair.get("priceUsd")
+                    depth = float((pair.get("liquidity") or {}).get("usd") or 0.0)
+                    if mint and price and depth >= deepest.get(mint, (-1.0, 0.0))[0]:
+                        deepest[mint] = (depth, float(price))
+                # A full reply may have been cut off: ask again for the ones it left out.
+                missing = [mint for mint in wanted if mint not in deepest]
+                cut_off = len(pairs) >= BATCH_SIZE and len(missing) < len(wanted)
+                wanted = missing if cut_off else []
     return {mint: price for mint, (_, price) in deepest.items()}
+
+
+async def get_price(token_address: str) -> float | None:
+    """One token's deepest-pool price, or None if it has no market."""
+    pairs = [p for p in await get_token_pairs(token_address) if p.price_usd]
+    if not pairs:
+        return None
+    return max(pairs, key=lambda p: p.liquidity_usd or 0.0).price_usd
 
 
 async def get_token_pairs(token_address: str) -> list[MarketPair]:

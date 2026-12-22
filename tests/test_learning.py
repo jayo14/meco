@@ -2,6 +2,7 @@ import random
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 from sqlalchemy import delete, select
 
@@ -12,6 +13,7 @@ from app.decision.models import DecisionOutcome, TokenDecisionInput
 from app.learning import model as modelling
 from app.learning.outcomes import judge
 from app.learning.service import Learner, summary
+from app.market import dexscreener
 
 
 def test_a_call_settles_at_the_target_the_stop_or_the_time_limit():
@@ -106,3 +108,41 @@ async def test_a_call_that_went_unwatched_is_thrown_away(clean):
     await learner.track(now=datetime.now(timezone.utc) + timedelta(hours=2))
     async with SessionLocal() as session:
         assert (await session.scalars(select(LearningSample))).all() == []
+
+
+async def test_a_coin_is_only_written_off_after_its_own_lookup(clean):
+    async def batch(mints):
+        return {}
+
+    async def alone(mint):
+        return 1.1
+
+    learner = Learner(SessionLocal, prices=batch, price=alone)
+    await learner.observe(*call(1.0))
+    start = datetime.now(timezone.utc)
+    for minutes in range(4, 33, 4):  # watched the whole time, never more than 5 minutes apart
+        await learner.track(now=start + timedelta(minutes=minutes))
+    async with SessionLocal() as session:
+        [sample] = (await session.scalars(select(LearningSample))).all()
+    assert sample.net_return_pct == pytest.approx(7.0)
+
+
+async def test_a_cut_off_batch_reply_is_asked_for_again(monkeypatch):
+    mints = [f"mint{i}" for i in range(20)]
+    asked = []
+
+    def reply(request):
+        wanted = request.url.path.rsplit("/", 1)[1].split(",")
+        asked.append(len(wanted))
+        pair = {"priceUsd": "2", "liquidity": {"usd": 1}}
+        # Ten pools for each token, and no reply holds more than 30.
+        pairs = [pair | {"baseToken": {"address": m}} for m in wanted for _ in range(10)]
+        return httpx.Response(200, json=pairs[:30])
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        dexscreener.httpx, "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(reply), **kw),
+    )
+    assert set(await dexscreener.get_prices(mints)) == set(mints)
+    assert asked == [20, 17, 14, 11, 8, 5, 2]

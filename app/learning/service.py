@@ -18,7 +18,7 @@ from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisi
 from app.learning import model as modelling
 from app.learning.features import extract
 from app.learning.outcomes import HORIZON_SECONDS, judge
-from app.market.dexscreener import get_prices
+from app.market.dexscreener import get_price, get_prices
 
 logger = logging.getLogger("meco.learning")
 
@@ -29,6 +29,7 @@ TRAINING_SAMPLES = 20_000
 MAX_GAP = timedelta(minutes=5)  # a longer blind spot and the outcome cannot be trusted
 
 Prices = Callable[[list[str]], Awaitable[dict[str, float]]]
+Price = Callable[[str], Awaitable[float | None]]
 
 
 class Learner:
@@ -36,9 +37,11 @@ class Learner:
         self,
         session_factory: Callable[[], AsyncSession],
         prices: Prices = get_prices,
+        price: Price = get_price,
     ) -> None:
         self.session_factory = session_factory
         self.prices = prices
+        self.price = price
         self.model: modelling.Model | None = None
         self.model_id: str | None = None
         self.blocking = False
@@ -96,9 +99,17 @@ class Learner:
                 if now - sample.checked_at > MAX_GAP:
                     await session.delete(sample)  # we were not watching
                     continue
-                sample.checked_at = now
                 age = (now - sample.decided_at).total_seconds()
-                result = judge(sample.entry_price, prices.get(sample.mint_address), age)
+                price = prices.get(sample.mint_address)
+                if price is None and age >= HORIZON_SECONDS:
+                    # "No market" means a total loss, so ask about this coin by itself first.
+                    try:
+                        price = await self.price(sample.mint_address)
+                    except Exception as exc:
+                        logger.warning("No price for %s: %s", sample.mint_address, exc)
+                        continue
+                sample.checked_at = now
+                result = judge(sample.entry_price, price, age)
                 if result is not None:
                     sample.net_return_pct = result
                     settled += 1
