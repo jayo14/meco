@@ -3,7 +3,7 @@
 
 pub const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Limits {
     pub max_per_trade: u64,
     pub max_daily_spend: u64,
@@ -22,6 +22,17 @@ impl Default for Limits {
             max_open_positions: 3,
             fee_reserve: LAMPORTS_PER_SOL / 50,
         }
+    }
+}
+
+impl Limits {
+    /// Does moving to `new` let more money be risked? That needs the owner's signature.
+    pub fn loosened_by(&self, new: &Limits) -> bool {
+        new.max_per_trade > self.max_per_trade
+            || new.max_daily_spend > self.max_daily_spend
+            || new.max_daily_loss > self.max_daily_loss
+            || new.max_open_positions > self.max_open_positions
+            || new.fee_reserve < self.fee_reserve
     }
 }
 
