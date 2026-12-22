@@ -26,7 +26,7 @@ from app.trading.models import (
     PaperOrder,
     PaperPosition,
     PositionStatus,
-    SimulatedExecutionResult,
+    ExecutionResult,
 )
 
 logger = logging.getLogger("meco.trading.position_manager")

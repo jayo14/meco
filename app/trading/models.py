@@ -132,7 +132,7 @@ class RiskGatewayDecision(BaseModel):
     rule_evaluations: dict[str, Any] = Field(default_factory=dict)
 
 
-class SimulatedExecutionResult(BaseModel):
+class ExecutionResult(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     execution_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -151,6 +151,8 @@ class SimulatedExecutionResult(BaseModel):
     is_partial_fill: bool = False
     fill_fraction: Decimal = Decimal("1.0")
     failure_reason: str | None = None
+    # A real swap that was sent but whose result could not be read back.
+    outcome_unknown: bool = False
     executed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     assumptions_logged: dict[str, Any] = Field(default_factory=dict)
     is_simulated: bool = True

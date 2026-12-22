@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.trading.accounting import quantize_usd
-from app.trading.models import OrderSide, SimulatedExecutionResult
+from app.trading.models import OrderSide, ExecutionResult
 
 logger = logging.getLogger("meco.trading.execution")
 
@@ -51,7 +51,7 @@ class PaperExecutionSimulator:
         dex_id: str = "raydium",
         transfer_fee_bps: int = 0,
         max_slippage_override_pct: Decimal | None = None,
-    ) -> SimulatedExecutionResult:
+    ) -> ExecutionResult:
         """
         Simulate order fill with realistic cost and friction mechanics.
         """
@@ -68,7 +68,7 @@ class PaperExecutionSimulator:
         # 1. Quote Expiration Check
         quote_age_seconds = max(0.0, (now - q_time).total_seconds())
         if quote_age_seconds > self.config.quote_validity_seconds:
-            return SimulatedExecutionResult(
+            return ExecutionResult(
                 success=False,
                 side=side,
                 requested_size_usd=requested_size_usd,
@@ -80,7 +80,7 @@ class PaperExecutionSimulator:
 
         # 2. Pool Liquidity Sanity Check
         if pool_liquidity_usd <= Decimal("0.00"):
-            return SimulatedExecutionResult(
+            return ExecutionResult(
                 success=False,
                 side=side,
                 requested_size_usd=requested_size_usd,
@@ -117,7 +117,7 @@ class PaperExecutionSimulator:
                     # Recalculate impact on partial size
                     raw_price_impact_pct = (executed_size_usd / (reserve_side_usd + executed_size_usd)) * Decimal("100.0")
                 else:
-                    return SimulatedExecutionResult(
+                    return ExecutionResult(
                         success=False,
                         side=side,
                         requested_size_usd=requested_size_usd,
@@ -130,7 +130,7 @@ class PaperExecutionSimulator:
                         assumptions_logged={"raw_price_impact_pct": str(raw_price_impact_pct)},
                     )
             else:
-                return SimulatedExecutionResult(
+                return ExecutionResult(
                     success=False,
                     side=side,
                     requested_size_usd=requested_size_usd,
@@ -197,7 +197,7 @@ class PaperExecutionSimulator:
             "simulated_label": "NOT_AN_EXCHANGE_FILL_ESTIMATED_SIMULATION",
         }
 
-        return SimulatedExecutionResult(
+        return ExecutionResult(
             success=True,
             side=side,
             requested_size_usd=requested_size_usd,
