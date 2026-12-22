@@ -1,4 +1,5 @@
 """The restore drill: a real backup of the test database must load again."""
+import gzip
 import os
 import shutil
 import subprocess
@@ -40,4 +41,7 @@ def test_a_backup_restores(tmp_path):
     [backup] = tmp_path.glob("miko_*.sql.gz")  # the expired one is gone
     assert backup.stat().st_mode & 0o077 == 0
 
+    # As written by a pg_dump newer than the server.
+    newer = b"SET transaction_timeout = 0;\n" + gzip.decompress(backup.read_bytes())
+    backup.write_bytes(gzip.compress(newer))
     assert "RESTORE DRILL PASSED" in run("restore_drill.sh", tmp_path)

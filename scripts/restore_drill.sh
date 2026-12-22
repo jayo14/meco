@@ -10,7 +10,8 @@ dropdb --if-exists "$drill"
 createdb "$drill"
 trap 'dropdb --if-exists "$drill"' EXIT
 
-gzip -dc "$file" | psql --quiet --set ON_ERROR_STOP=1 --dbname "$drill" >/dev/null
+# A newer pg_dump than the server writes one setting the server does not know.
+gzip -dc "$file" | sed '/^SET transaction_timeout = /d' | psql --quiet --set ON_ERROR_STOP=1 --dbname "$drill" >/dev/null
 
 echo "restored $file"
 psql --dbname "$drill" --set ON_ERROR_STOP=1 --tuples-only --no-align --field-separator=': ' <<'SQL'
