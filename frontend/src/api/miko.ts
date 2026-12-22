@@ -67,7 +67,21 @@ export type Wallet =
       limits: WalletLimits;
     };
 
+export interface Learning {
+  recorded: number;
+  settled: number;
+  needed: number;
+  horizon_minutes: number;
+  trained_at: string | null;
+  blocking: boolean;
+  judged: number;
+  judged_needed: number;
+  approved_return_pct: number | null;
+  all_return_pct: number | null;
+}
+
 export const miko = {
+  learning: () => request<Learning>("/learning"),
   wallet: () => request<Wallet>("/wallet"),
   setupWallet: () => request<Wallet>("/wallet/setup", "POST"),
   deposit: (sol: string) => request<{ transaction: string }>("/wallet/deposit", "POST", { sol }),
