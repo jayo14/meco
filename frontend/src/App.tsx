@@ -7,6 +7,7 @@ import { AiForm } from "./screens/AiForm";
 import { Calls } from "./screens/Calls";
 import { Home } from "./screens/Home";
 import { LimitsForm } from "./screens/LimitsForm";
+import { Money } from "./screens/Money";
 import { Login } from "./screens/Login";
 import { RunControl } from "./screens/RunControl";
 import { Setup } from "./screens/Setup";
@@ -21,6 +22,7 @@ const SCREENS: Record<string, React.ReactNode> = {
   Home: <Home />,
   Trades: <Trades />,
   Calls: <Calls />,
+  Money: <Money />,
   Limits: <LimitsForm />,
   Settings: (
     <div className="space-y-4">
@@ -29,6 +31,19 @@ const SCREENS: Record<string, React.ReactNode> = {
     </div>
   ),
   Advanced: <Advanced />,
+};
+
+const ModeBadge: React.FC = () => {
+  const { data } = useQuery({ queryKey: ["wallet"], queryFn: miko.wallet });
+  if (!data) return null;
+  const tone = data.live
+    ? "bg-danger/20 text-danger border-danger"
+    : "bg-warning/20 text-warning border-warning/40";
+  return (
+    <span className={`text-xs px-2 py-0.5 rounded border font-bold ${tone}`}>
+      {data.live ? "REAL MONEY" : "PRACTICE"}
+    </span>
+  );
 };
 
 const isSetUp = () => Number(localStorage.getItem("miko.setupStep") ?? 0) >= 3;
@@ -60,9 +75,7 @@ const Shell: React.FC = () => {
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="font-bold tracking-wider font-mono">MIKO</span>
-            <span className="text-xs px-2 py-0.5 rounded bg-warning/20 text-warning border border-warning/40 font-bold">
-              PRACTICE
-            </span>
+            <ModeBadge />
           </div>
           <RunControl />
         </div>

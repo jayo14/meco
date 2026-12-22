@@ -45,7 +45,38 @@ export interface Call {
   review: string | null;
 }
 
+export interface WalletLimits {
+  max_per_trade: number | string;
+  max_daily_spend: number | string;
+  max_daily_loss: number | string;
+  max_open_positions: number | string;
+  fee_reserve: number | string;
+}
+
+export type Wallet =
+  | { available: false; live: boolean }
+  | {
+      available: true;
+      live: boolean;
+      address: string;
+      ready: boolean;
+      balance_sol: number;
+      spent_today_sol: number;
+      lost_today_sol: number;
+      open_positions: number;
+      limits: WalletLimits;
+    };
+
 export const miko = {
+  wallet: () => request<Wallet>("/wallet"),
+  setupWallet: () => request<Wallet>("/wallet/setup", "POST"),
+  deposit: (sol: string) => request<{ transaction: string }>("/wallet/deposit", "POST", { sol }),
+  withdraw: (sol: string) => request<{ signature: string }>("/wallet/withdraw", "POST", { sol }),
+  walletLimitsMessage: (limits: WalletLimits) =>
+    request<{ message: string }>("/wallet/limits/message", "POST", limits),
+  saveWalletLimits: (limits: WalletLimits, signature?: string) =>
+    request<Wallet>("/wallet/limits", "PUT", { limits, signature }),
+
   me: () => request<Me>("/auth/me"),
   nonce: (wallet: string) => request<{ message: string }>("/auth/nonce", "POST", { wallet }),
   verify: (wallet: string, signature: string, setup_code?: string) =>
