@@ -55,6 +55,23 @@ class Challenges:
         return message if message and time.monotonic() < expiry else None
 
 
+class Failures:
+    """Slows down guessing: after too many failures in a minute, everyone waits."""
+
+    def __init__(self, limit: int = 10, window_seconds: float = 60.0) -> None:
+        self.limit = limit
+        self.window = window_seconds
+        self._times: list[float] = []
+
+    def blocked(self) -> bool:
+        since = time.monotonic() - self.window
+        self._times = [t for t in self._times if t > since]
+        return len(self._times) >= self.limit
+
+    def record(self) -> None:
+        self._times.append(time.monotonic())
+
+
 def _sign(payload: str, secret: str) -> str:
     return hmac.new(derive_key(secret, "session"), payload.encode(), hashlib.sha256).hexdigest()
 

@@ -13,6 +13,7 @@ from app.security.auth import SESSION_COOKIE, server_secret
 from app.security.session import (
     SESSION_SECONDS,
     Challenges,
+    Failures,
     create_session,
     is_wallet_address,
     session_wallet,
@@ -21,6 +22,7 @@ from app.security.session import (
 
 router = APIRouter(prefix="/auth", tags=["Sign in"])
 challenges = Challenges()
+failed_setups = Failures()
 
 
 class NonceRequest(BaseModel):
@@ -57,8 +59,11 @@ async def verify(
 
     owner = await owner_wallet(db)
     if owner is None:
+        if failed_setups.blocked():
+            raise HTTPException(status_code=429, detail="Too many tries. Wait a minute.")
         code = (body.setup_code or "").strip()
         if not secrets.compare_digest(code.encode(), secret.encode()):
+            failed_setups.record()
             raise HTTPException(status_code=403, detail="Enter the setup code from your server.")
         await save_state(db, OWNER, {"wallet": body.wallet})
     elif owner != body.wallet:

@@ -11,7 +11,7 @@ from app.config.settings import get_settings
 from app.control.store import OWNER
 from app.database.models import OperatorStateRecord
 from app.database.session import SessionLocal
-from app.security.session import create_session, session_wallet
+from app.security.session import Failures, create_session, session_wallet
 
 CODE = "setup-code"
 
@@ -70,3 +70,13 @@ def test_sessions_expire_and_cannot_be_edited():
     assert session_wallet(cookie, "secret", now=1000 + 13 * 3600) is None
     assert session_wallet(cookie.replace("wallet", "intruder"), "secret", now=1001) is None
     assert session_wallet(cookie, "rotated", now=1001) is None
+
+
+def test_guessing_the_setup_code_is_slowed_down():
+    failures = Failures(limit=3, window_seconds=60)
+    for _ in range(3):
+        assert not failures.blocked()
+        failures.record()
+    assert failures.blocked()
+    failures.window = 0
+    assert not failures.blocked()
