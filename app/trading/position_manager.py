@@ -250,6 +250,89 @@ class PositionManager:
             if adverse > pos.max_adverse_excursion_usd:
                 pos.max_adverse_excursion_usd = adverse
 
+    def due_exits(
+        self,
+        mark_prices: dict[str, Decimal],
+        pool_liquidities: dict[str, Decimal],
+        risk_flags: dict[str, bool] | None = None,
+        as_of: datetime | None = None,
+    ) -> list[tuple[PaperPosition, ExitSignal, Decimal, Decimal | None]]:
+        """Mark every open position and list those an exit rule wants sold."""
+        eval_time = as_of or datetime.now(timezone.utc)
+        risk_flags = risk_flags or {}
+        due = []
+        for pos_id, pos in list(self.open_positions.items()):
+            price = mark_prices.get(pos.mint_address, pos.current_mark_price)
+            self.update_mark_price(pos_id, price, as_of=eval_time)
+            current_liq = pool_liquidities.get(pos.mint_address)
+            signal = ExitEvaluator.evaluate(
+                position=pos,
+                current_price=price,
+                current_liquidity_usd=current_liq,
+                initial_liquidity_usd=pos.initial_pool_liquidity_usd or current_liq,
+                is_token_in_hard_risk=risk_flags.get(pos.mint_address, False),
+                as_of=eval_time,
+            )
+            if signal.should_exit and signal.reason is not None:
+                due.append((pos, signal, price, current_liq))
+        return due
+
+    def apply_sale(
+        self,
+        pos: PaperPosition,
+        *,
+        quantity: Decimal,
+        price: Decimal,
+        proceeds: Decimal,
+        fee: Decimal,
+        cost_basis: Decimal,
+        close: bool,
+        reason: ExitReason,
+        account: PortfolioAccount,
+        requested_usd: Decimal,
+        mark_price: Decimal,
+        details: dict | None = None,
+        as_of: datetime,
+    ) -> PaperOrder:
+        """Record one sale, simulated or real, in the position and the ledger."""
+        realised = quantize_usd(proceeds - cost_basis)
+        account.record_exit(
+            capital_returned=cost_basis, realised_pnl=realised, fee=fee, as_of=as_of
+        )
+        order = PaperOrder(
+            position_id=pos.position_id,
+            mint_address=pos.mint_address,
+            side=OrderSide.SELL,
+            order_type=OrderType.MARKET,
+            requested_size_usd=requested_usd,
+            executed_size_usd=proceeds,
+            executed_price=price,
+            executed_quantity=quantity,
+            total_fees_usd=fee,
+            status="completed",
+            created_at=as_of,
+            executed_at=as_of,
+            details={"reason": reason.value, **(details or {})},
+        )
+        pos.exit_history.append(order)
+        pos.realised_pnl_usd = quantize_usd(pos.realised_pnl_usd + realised)
+        pos.total_fees_paid_usd = quantize_usd(pos.total_fees_paid_usd + fee)
+        if close:
+            pos.status = PositionStatus.CLOSED
+            pos.closed_at = as_of
+            pos.exit_reason = reason
+            pos.quantity = Decimal("0.00")
+            pos.capital_committed = Decimal("0.00")
+            pos.unrealised_pnl_usd = Decimal("0.00")
+            self.open_positions.pop(pos.position_id, None)
+            self.positions_history.append(pos)
+        else:
+            pos.status = PositionStatus.PARTIALLY_EXITED
+            pos.quantity = pos.quantity - quantity
+            pos.capital_committed = quantize_usd(pos.capital_committed - cost_basis)
+            pos.unrealised_pnl_usd = quantize_usd((mark_price - pos.entry_price) * pos.quantity)
+        return order
+
     def evaluate_and_execute_exits(
         self,
         mark_prices: dict[str, Decimal],
@@ -259,138 +342,71 @@ class PositionManager:
         risk_flags: dict[str, bool] | None = None,
         as_of: datetime | None = None,
     ) -> list[PaperOrder]:
-        """
-        Evaluate all open positions against exit triggers and execute necessary exits.
-        """
+        """Practice mode: simulate the sale of every position that is due."""
         eval_time = as_of or datetime.now(timezone.utc)
         if eval_time.tzinfo is None:
             eval_time = eval_time.replace(tzinfo=timezone.utc)
 
-        executed_exit_orders: list[PaperOrder] = []
-        positions_to_close: list[str] = []
-
-        risk_flags = risk_flags or {}
-
-        for pos_id, pos in list(self.open_positions.items()):
-            price = mark_prices.get(pos.mint_address, pos.current_mark_price)
-            self.update_mark_price(pos_id, price, as_of=eval_time)
-
-            current_liq = pool_liquidities.get(pos.mint_address)
-            is_risk = risk_flags.get(pos.mint_address, False)
-
-            # Evaluate exit conditions
-            exit_sig = ExitEvaluator.evaluate(
-                position=pos,
-                current_price=price,
-                current_liquidity_usd=current_liq,
-                initial_liquidity_usd=pos.initial_pool_liquidity_usd or current_liq,
-                is_token_in_hard_risk=is_risk,
-                as_of=eval_time,
+        orders: list[PaperOrder] = []
+        for pos, signal, price, current_liq in self.due_exits(
+            mark_prices, pool_liquidities, risk_flags, eval_time
+        ):
+            qty_to_exit = pos.quantity * signal.fraction
+            size_usd = quantize_usd(qty_to_exit * price)
+            # Never invent liquidity: fall back to the entry-time pool depth, never a fixed number.
+            liquidity = current_liq if current_liq is not None else (
+                pos.initial_pool_liquidity_usd or Decimal("0.00")
             )
-
-            if exit_sig.should_exit and exit_sig.reason is not None:
-                qty_to_exit = pos.quantity * exit_sig.fraction
-                size_usd_to_exit = quantize_usd(qty_to_exit * price)
-
-                # Never invent liquidity: fall back to the entry-time pool depth, never a fixed number.
-                liq_for_sim = current_liq if current_liq is not None else (
-                    pos.initial_pool_liquidity_usd or Decimal("0.00")
+            sim = execution_simulator.simulate_order(
+                side=OrderSide.SELL,
+                requested_size_usd=size_usd,
+                displayed_spot_price=price,
+                pool_liquidity_usd=liquidity,
+                quote_timestamp=eval_time,
+                execution_timestamp=eval_time,
+            )
+            if sim.success:
+                # Tokens actually sold at the slipped price, so sell-side friction is charged.
+                quantity = quantize_qty(qty_to_exit * sim.fill_fraction)
+                sale_price, fee = sim.executed_price, sim.total_fee_usd
+                proceeds = quantize_usd(quantity * sale_price)
+            elif liquidity <= 0 or price <= 0:
+                # Pool drained or price gone: the position is a total loss (a rug).
+                quantity, sale_price = qty_to_exit, Decimal("0")
+                proceeds = fee = Decimal("0.00")
+            else:
+                logger.warning(
+                    "Exit for %s (%s) could not be simulated, will retry: %s",
+                    pos.mint_address, signal.reason, sim.failure_reason,
                 )
+                continue
 
-                sim_res = execution_simulator.simulate_order(
-                    side=OrderSide.SELL,
-                    requested_size_usd=size_usd_to_exit,
-                    displayed_spot_price=price,
-                    pool_liquidity_usd=liq_for_sim,
-                    quote_timestamp=eval_time,
-                    execution_timestamp=eval_time,
-                )
-
-                pool_is_dead = liq_for_sim <= Decimal("0.00") or price <= Decimal("0")
-                if sim_res.success:
-                    # Sell side: tokens actually sold * slipped execution price. Charging only fees
-                    # (the old behaviour) ignored sell-side slippage and price impact entirely.
-                    qty_sold = quantize_qty(qty_to_exit * sim_res.fill_fraction)
-                    proceeds = quantize_usd(qty_sold * sim_res.executed_price)
-                    fee = sim_res.total_fee_usd
-                    exec_price = sim_res.executed_price
-                    exec_qty = qty_sold
-                elif pool_is_dead:
-                    # Pool drained / price gone: the position is a total loss (a rug).
-                    qty_sold = qty_to_exit
-                    proceeds = Decimal("0.00")
-                    fee = Decimal("0.00")
-                    exec_price = Decimal("0")
-                    exec_qty = qty_sold
-                else:
-                    logger.warning(
-                        "Exit for %s (%s) could not be simulated, will retry: %s",
-                        pos.mint_address, exit_sig.reason, sim_res.failure_reason,
-                    )
-                    continue
-
-                cost_basis_slice = quantize_usd(
-                    pos.capital_committed * (qty_sold / (pos.quantity or Decimal("1.0")))
-                )
-                realised_on_slice = quantize_usd(proceeds - cost_basis_slice)
-
-                account.record_exit(
-                    capital_returned=cost_basis_slice,
-                    realised_pnl=realised_on_slice,
+            cost_basis = quantize_usd(
+                pos.capital_committed * (quantity / (pos.quantity or Decimal("1.0")))
+            )
+            fully_exited = (
+                pos.quantity - quantity <= Decimal("0.00000001")
+                or (signal.fraction >= 1 and sim.fill_fraction >= Decimal("0.99"))
+                or not sim.success
+            )
+            orders.append(
+                self.apply_sale(
+                    pos,
+                    quantity=quantity,
+                    price=sale_price,
+                    proceeds=proceeds,
                     fee=fee,
+                    cost_basis=cost_basis,
+                    close=fully_exited,
+                    reason=signal.reason,
+                    account=account,
+                    requested_usd=size_usd,
+                    mark_price=price,
+                    details={"explanation": signal.details, "written_off": not sim.success},
                     as_of=eval_time,
                 )
-
-                order = PaperOrder(
-                    position_id=pos.position_id,
-                    mint_address=pos.mint_address,
-                    side=OrderSide.SELL,
-                    order_type=OrderType.MARKET,
-                    requested_size_usd=size_usd_to_exit,
-                    executed_size_usd=proceeds,
-                    executed_price=exec_price,
-                    executed_quantity=exec_qty,
-                    total_fees_usd=fee,
-                    status="completed",
-                    created_at=eval_time,
-                    executed_at=eval_time,
-                    details={
-                        "reason": exit_sig.reason.value,
-                        "explanation": exit_sig.details,
-                        "written_off": (not sim_res.success),
-                    },
-                )
-                pos.exit_history.append(order)
-                pos.realised_pnl_usd = quantize_usd(pos.realised_pnl_usd + realised_on_slice)
-                pos.total_fees_paid_usd = quantize_usd(pos.total_fees_paid_usd + fee)
-
-                pos.quantity = pos.quantity - qty_sold
-                pos.capital_committed = quantize_usd(pos.capital_committed - cost_basis_slice)
-                executed_exit_orders.append(order)
-
-                fully_exited = (
-                    pos.quantity <= Decimal("0.00000001")
-                    or (exit_sig.fraction >= Decimal("1.0") and sim_res.fill_fraction >= Decimal("0.99"))
-                    or not sim_res.success
-                )
-                if fully_exited:
-                    pos.status = PositionStatus.CLOSED
-                    pos.closed_at = eval_time
-                    pos.exit_reason = exit_sig.reason
-                    pos.quantity = Decimal("0.00")
-                    pos.capital_committed = Decimal("0.00")
-                    pos.unrealised_pnl_usd = Decimal("0.00")
-                    positions_to_close.append(pos_id)
-                else:
-                    pos.status = PositionStatus.PARTIALLY_EXITED
-                    pos.unrealised_pnl_usd = quantize_usd((price - pos.entry_price) * pos.quantity)
-
-        # Move closed positions to history
-        for pid in positions_to_close:
-            closed_pos = self.open_positions.pop(pid)
-            self.positions_history.append(closed_pos)
-
-        return executed_exit_orders
+            )
+        return orders
 
     def all_active_positions(self) -> list[PaperPosition]:
         return list(self.open_positions.values())

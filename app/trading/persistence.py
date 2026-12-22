@@ -68,6 +68,7 @@ class PersistenceManager:
         if not record:
             record = PaperPositionRecord(
                 id=position.position_id,
+                live=position.live,
                 proposal_id=position.proposal_id,
                 mint_address=position.mint_address,
                 token_id=position.token_id,
@@ -139,6 +140,7 @@ class PersistenceManager:
         if record is None:
             record = PaperProposalRecord(
                 id=proposal.proposal_id,
+                live=proposal.live,
                 mint_address=proposal.mint_address,
                 token_id=proposal.token_id,
                 strategy_id=proposal.strategy_id,
@@ -163,6 +165,7 @@ class PersistenceManager:
         """Persist a PortfolioSnapshotRecord."""
         record = PortfolioSnapshotRecord(
             id=snapshot.snapshot_id,
+            live=snapshot.live,
             timestamp=snapshot.timestamp,
             starting_capital=float(snapshot.starting_capital),
             available_capital=float(snapshot.available_capital),
@@ -192,7 +195,12 @@ class PersistenceManager:
         Returns the number of active positions successfully restored.
         """
         # 1. Restore latest Portfolio Snapshot if available
-        snap_stmt = select(PortfolioSnapshotRecord).order_by(PortfolioSnapshotRecord.timestamp.desc()).limit(1)
+        snap_stmt = (
+            select(PortfolioSnapshotRecord)
+            .where(PortfolioSnapshotRecord.live == engine.live)
+            .order_by(PortfolioSnapshotRecord.timestamp.desc())
+            .limit(1)
+        )
         snap_res = await session.execute(snap_stmt)
         latest_snap = snap_res.scalar_one_or_none()
 
@@ -210,6 +218,7 @@ class PersistenceManager:
 
         # 2. Restore all active open positions
         pos_stmt = select(PaperPositionRecord).where(
+            PaperPositionRecord.live == engine.live,
             PaperPositionRecord.status.in_([PositionStatus.OPEN.value, PositionStatus.PARTIALLY_EXITED.value])
         )
         pos_res = await session.execute(pos_stmt)
@@ -246,6 +255,7 @@ class PersistenceManager:
 
             pos = PaperPosition(
                 position_id=rec.id,
+                live=rec.live,
                 proposal_id=rec.proposal_id,
                 mint_address=rec.mint_address,
                 token_id=rec.token_id,
@@ -277,6 +287,7 @@ class PersistenceManager:
         closed_stmt = (
             select(PaperPositionRecord)
             .where(PaperPositionRecord.status == PositionStatus.CLOSED.value)
+            .where(PaperPositionRecord.live == engine.live)
             .order_by(PaperPositionRecord.closed_at.desc())
             .limit(500)
         )
@@ -324,6 +335,7 @@ class PersistenceManager:
         midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         spent_stmt = select(PaperProposalRecord.proposed_position_size_usd).where(
             PaperProposalRecord.status == ProposalStatus.EXECUTED.value,
+            PaperProposalRecord.live == engine.live,
             PaperProposalRecord.proposal_timestamp >= midnight,
         )
         sizes = list((await session.execute(spent_stmt)).scalars().all())

@@ -27,6 +27,7 @@ class ProposalStatus(str, Enum):
     APPROVED = "approved"
     REJECTED = "rejected"
     EXPIRED = "expired"
+    SUBMITTED = "submitted"  # sent to the chain, outcome not yet recorded
     EXECUTED = "executed"
     FAILED = "failed"
 
@@ -98,6 +99,7 @@ class ExitConditions(BaseModel):
 class TradeProposal(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    live: bool = False  # real money, as opposed to practice
     proposal_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     mint_address: str
     token_id: int | None = None
@@ -180,6 +182,7 @@ class PaperOrder(BaseModel):
 class PaperPosition(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    live: bool = False  # real money, as opposed to practice
     position_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     proposal_id: str
     mint_address: str
@@ -217,6 +220,7 @@ class PaperPosition(BaseModel):
 class PortfolioSnapshot(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    live: bool = False  # real money, as opposed to practice
     snapshot_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     starting_capital: Decimal

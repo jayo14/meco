@@ -40,6 +40,7 @@ async def list_paper_positions(
     stmt = (
         select(PaperPositionRecord, Token.symbol)
         .outerjoin(Token, Token.id == PaperPositionRecord.token_id)
+        .where(PaperPositionRecord.live == system_state.paper_engine.live)
         .order_by(desc(PaperPositionRecord.entry_time))
         .limit(limit)
     )
@@ -94,7 +95,12 @@ async def list_proposals(
     limit: int = Query(50, ge=1, le=200),
 ):
     """Trade proposals by status (pending by default), with any risk-gateway rejection reason."""
-    stmt = select(PaperProposalRecord).order_by(desc(PaperProposalRecord.proposal_timestamp)).limit(limit)
+    stmt = (
+        select(PaperProposalRecord)
+        .where(PaperProposalRecord.live == system_state.paper_engine.live)
+        .order_by(desc(PaperProposalRecord.proposal_timestamp))
+        .limit(limit)
+    )
     if status != "all":
         stmt = stmt.where(PaperProposalRecord.status == status)
     rows = (await db.execute(stmt)).scalars()

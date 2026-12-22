@@ -12,6 +12,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -1310,6 +1312,7 @@ class PaperPositionRecord(Base):
     __tablename__ = "paper_positions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    live: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     proposal_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
     mint_address: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     token_id: Mapped[int | None] = mapped_column(
@@ -1389,6 +1392,7 @@ class PaperProposalRecord(Base):
     __tablename__ = "paper_proposals"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    live: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     mint_address: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     token_id: Mapped[int | None] = mapped_column(
         ForeignKey("tokens.id", ondelete="CASCADE"),
@@ -1427,6 +1431,7 @@ class PortfolioSnapshotRecord(Base):
     __tablename__ = "portfolio_snapshots"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    live: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
     starting_capital: Mapped[float] = mapped_column(Float, nullable=False)
     available_capital: Mapped[float] = mapped_column(Float, nullable=False)
@@ -1576,3 +1581,15 @@ class TradeReviewRecord(Base):
         default=lambda: datetime.now(timezone.utc),
         index=True,
     )
+
+
+class AuditLogRecord(Base):
+    """Who did what with the owner's money and settings. Rows are only ever added."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(32))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)

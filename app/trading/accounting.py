@@ -61,6 +61,16 @@ class PortfolioAccount:
         self.reserved_capital = quantize_usd(self.reserved_capital - release_amount)
         self.available_capital = quantize_usd(self.available_capital + release_amount)
 
+    def sync_cash(self, available: Decimal) -> None:
+        """
+        Make available cash match what the wallet really holds. The difference (a deposit, a
+        withdrawal, or the price of SOL moving) is neither profit nor loss.
+        """
+        delta = quantize_usd(available) - self.available_capital - self.reserved_capital
+        self.available_capital += delta
+        self.starting_capital += delta
+        self.peak_equity += delta
+
     def record_spend(self, amount: Decimal, as_of: datetime | None = None) -> None:
         day = (as_of or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
         self.daily_spend[day] = self.daily_spend.get(day, Decimal("0.00")) + quantize_usd(amount)
