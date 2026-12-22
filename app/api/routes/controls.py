@@ -17,6 +17,7 @@ from app.api.schemas import OperatorControlCommand
 from app.api.state import system_state
 from app.control.store import save_controls
 from app.database.session import get_db
+from app.control.audit import audit
 from app.security.auth import verify_operator_access
 
 router = APIRouter(prefix="/controls", tags=["Operator Controls"])
@@ -43,9 +44,14 @@ async def get_control_state():
     }
 
 
-@router.post("/execute", dependencies=[Depends(verify_operator_access)])
-async def execute_operator_command(cmd: OperatorControlCommand, db: AsyncSession = Depends(get_db)):
+@router.post("/execute")
+async def execute_operator_command(
+    cmd: OperatorControlCommand,
+    db: AsyncSession = Depends(get_db),
+    caller: str = Depends(verify_operator_access),
+):
     result = await _apply_command(cmd)
+    await audit(db, caller, "control", {"command": cmd.action, "target": cmd.target_id})
     await save_controls(db, system_state.export_controls())
     return result
 
@@ -104,10 +110,12 @@ async def _apply_command(cmd: OperatorControlCommand) -> dict:
             pos = engine.position_manager.open_positions[pos_id]
             result = engine.sell_position(pos_id, pos.current_mark_price)
         if result is None:
+            if pos_id in engine.position_manager.open_positions:
+                raise HTTPException(status_code=502, detail="The sale did not go through. Try again.")
             raise HTTPException(status_code=404, detail=f"Position '{pos_id}' not found or already closed.")
         closed, order = result
         system_state.log_event(
-            "INFO", f"Manual paper exit of {pos_id[:8]}… at ${order.executed_price} (fees ${order.total_fees_usd})."
+            "INFO", f"Manual exit of {pos_id[:8]}… at ${order.executed_price} (fees ${order.total_fees_usd})."
         )
         return {
             "success": True, "action": action, "position_id": pos_id,

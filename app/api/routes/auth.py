@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import get_settings
+from app.control.audit import audit
 from app.control.store import OWNER, load_state, save_state
 from app.database.session import get_db
 from app.security.auth import SESSION_COOKIE, server_secret
@@ -63,6 +64,7 @@ async def verify(
     elif owner != body.wallet:
         raise HTTPException(status_code=403, detail="This Miko belongs to another wallet.")
 
+    await audit(db, body.wallet, "signed_in")
     https = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
     response.set_cookie(
         SESSION_COOKIE,

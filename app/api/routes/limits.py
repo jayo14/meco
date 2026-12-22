@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.routes.auth import challenges
 from app.api.state import system_state
+from app.control.audit import audit
 from app.control.limits import Limits, apply_limits, current_limits, loosens
 from app.control.store import LIMITS, save_state
 from app.database.session import get_db
@@ -52,5 +53,6 @@ async def update_limits(
             raise HTTPException(status_code=403, detail="Sign with your wallet to raise a limit.")
     apply_limits(config, body.limits)
     await save_state(db, LIMITS, body.limits.model_dump(mode="json"))
+    await audit(db, caller, "limits_changed", body.limits.model_dump(mode="json"))
     system_state.log_event("INFO", "Spending limits updated.")
     return current_limits(config)

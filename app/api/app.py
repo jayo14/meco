@@ -24,6 +24,7 @@ from app.api.routes.settings import router as settings_router
 from app.api.routes.stream import router as stream_router
 from app.api.routes.tokens import router as tokens_router
 from app.api.routes.trading import router as trading_router
+from app.api.routes.wallet import router as wallet_router
 from app.api.state import system_state
 from app.config.settings import get_settings
 from app.database.session import SessionLocal
@@ -97,6 +98,7 @@ def create_app() -> FastAPI:
         health_router,
         controls_router,
         limits_router,
+        wallet_router,
         settings_router,
         calls_router,
         stream_router,

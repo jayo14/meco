@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.llm.check import check_models
 from app.agents.review import TradeReviewer
 from app.api.state import system_state
+from app.control.audit import audit
 from app.control.llm_settings import (
     LLMSettings,
     NeedsKey,
@@ -20,7 +21,7 @@ from app.control.telegram_settings import (
     save_bot_token,
 )
 from app.database.session import get_db
-from app.security.auth import server_secret
+from app.security.auth import server_secret, verify_operator_access
 from app.telegram.api import TelegramError, call_api
 
 router = APIRouter(prefix="/settings", tags=["Settings"])
@@ -45,7 +46,11 @@ async def get_llm(db: AsyncSession = Depends(get_db)) -> dict:
 
 
 @router.put("/llm")
-async def update_llm(body: LLMUpdate, db: AsyncSession = Depends(get_db)) -> dict:
+async def update_llm(
+    body: LLMUpdate,
+    db: AsyncSession = Depends(get_db),
+    caller: str = Depends(verify_operator_access),
+) -> dict:
     secret = server_secret()
     settings = LLMSettings(**body.model_dump(exclude={"api_key"}))
     try:
@@ -55,6 +60,7 @@ async def update_llm(body: LLMUpdate, db: AsyncSession = Depends(get_db)) -> dic
     client = await build_llm_client(db, secret)
     if system_state.pipeline is not None:
         system_state.pipeline.reviewer = TradeReviewer(client)
+    await audit(db, caller, "ai_settings_changed", {"api_base": settings.api_base})
     system_state.log_event("INFO", "AI provider settings updated.")
     return await get_llm(db)
 
@@ -82,7 +88,11 @@ async def get_telegram(db: AsyncSession = Depends(get_db)) -> dict:
 
 
 @router.put("/telegram")
-async def update_telegram(body: BotUpdate, db: AsyncSession = Depends(get_db)) -> dict:
+async def update_telegram(
+    body: BotUpdate,
+    db: AsyncSession = Depends(get_db),
+    caller: str = Depends(verify_operator_access),
+) -> dict:
     token = body.token.strip()
     if not BOT_TOKEN.match(token):
         raise HTTPException(status_code=422, detail="That does not look like a bot token.")
@@ -91,6 +101,7 @@ async def update_telegram(body: BotUpdate, db: AsyncSession = Depends(get_db)) -
     except TelegramError as exc:
         raise HTTPException(status_code=422, detail=f"Telegram refused it: {exc}") from exc
     await save_bot_token(db, token, bot.get("username", ""), server_secret())
+    await audit(db, caller, "telegram_bot_saved", {"username": bot.get("username", "")})
     system_state.log_event("INFO", "Telegram bot saved.")
     return await get_telegram(db)
 

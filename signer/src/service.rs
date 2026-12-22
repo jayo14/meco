@@ -27,6 +27,10 @@ pub enum Request {
     SetOwner {
         owner: String,
     },
+    /// The exact text the owner signs to approve `limits`.
+    LimitsMessage {
+        limits: Limits,
+    },
     SetLimits {
         limits: Limits,
         signature: Option<String>,
@@ -128,6 +132,9 @@ impl<C: Chain> Service<C> {
         match request {
             Request::Status => self.status(),
             Request::SetOwner { owner } => self.set_owner(owner),
+            Request::LimitsMessage { limits } => {
+                Ok(json!({"message": limits_message(&limits, self.record.nonce)}))
+            }
             Request::SetLimits { limits, signature } => self.set_limits(limits, signature),
             Request::Buy {
                 transaction,
