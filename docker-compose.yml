@@ -14,6 +14,25 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - signer_socket:/run/signer
+
+  # Real money only (--profile live). Holds the trading key, which the app cannot read: the two
+  # share nothing but the socket.
+  signer:
+    build: ./signer
+    container_name: meco_signer
+    profiles: ["live"]
+    restart: unless-stopped
+    env_file:
+      - path: signer.env
+        required: false
+    volumes:
+      - signer_data:/data
+      - signer_socket:/run/signer
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
 
   # Optional: Telegram signal listener (needs TELEGRAM_API_ID/HASH; first run is
   # interactive: docker compose run --rm telegram)
@@ -56,3 +75,5 @@ services:
 volumes:
   postgres_data:
   telethon_session:
+  signer_data:
+  signer_socket:

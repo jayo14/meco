@@ -1,6 +1,7 @@
 # Run Miko on a VPS
 
-Practice mode only: no wallet and no real money.
+Miko starts in practice mode: no wallet and no real money. Stay there until its results justify
+more; see [Trading real money](#trading-real-money).
 
 You need Docker with the compose plugin, and about 2 GB of RAM.
 
@@ -70,6 +71,43 @@ owner. It then walks you through your limits, AI key and Telegram group.
 ```bash
 git pull && docker compose --profile telegram up -d --build
 ```
+When trading real money, add `--profile live`.
+
+## Trading real money
+Meme coins can lose everything you put in, and nothing here has been shown to make a profit. Run
+practice mode first and read the results. Start with an amount you can afford to lose.
+
+Miko trades from its own wallet. A separate signer program holds that wallet's key, checks every
+swap before signing it, enforces its own SOL limits and only ever withdraws to your address.
+
+1. Sign in to the dashboard once (step 4), so Miko knows who the owner is.
+2. Create the signer's secrets, on the server only:
+   ```bash
+   cp signer.env.example signer.env && chmod 600 signer.env
+   openssl rand -hex 32   # SIGNER_PASSPHRASE; keep a copy somewhere safe, away from the server
+   ```
+3. Add to `.env`, leaving live trading off for now:
+   ```
+   SIGNER_SOCKET=/run/signer/miko.sock
+   LIVE_TRADING=false
+   ```
+4. `docker compose --profile telegram --profile live up -d --build`
+5. In the dashboard open **Money**: create the trading wallet, add a little SOL from Phantom and
+   set the hard limits. Try a small withdrawal to see it come back.
+6. Set `LIVE_TRADING=true` in `.env` and run the command from step 4 again. The badge at the top
+   must say **REAL MONEY**. If it says PRACTICE, `docker compose logs app signer` says why.
+
+**Back up the wallet.** The key is stored encrypted on the server. Copy it somewhere else; with the
+passphrase it is the only way to recover the money if the server dies.
+```bash
+docker compose cp signer:/data/wallet.key ./wallet.key.backup
+```
+
+**Going back to practice:** sell everything first (stop buying, then close each trade), withdraw,
+then set `LIVE_TRADING=false`. With it off, nothing watches positions bought with real money.
+
+**Always pass `--profile live`** to `docker compose` once you are live, updates included. If the app
+finds real positions open and no signer, it stops and retries rather than leave them unwatched.
 
 ## Model reviews
 The rules decide and enter without waiting for a model. The analysts, critic and orchestrator then

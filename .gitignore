@@ -10,6 +10,8 @@ __pycache__/
 .env
 .env.*
 !.env.example
+signer.env
+signer-data/
 
 # Telegram
 *.session

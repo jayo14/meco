@@ -50,6 +50,23 @@ The Telegram group bot's token (from @BotFather) is entered there too, not in `.
 | `PIPELINE_BATCH_SIZE` | `5` | Tokens per round |
 | `PIPELINE_MAX_TOKEN_AGE_SECONDS` | `21600` | Ignore older launches |
 
+## Real money (optional; see docs/DEPLOY.md)
+In `.env`:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `LIVE_TRADING` | `false` | `true` trades real money |
+| `SIGNER_SOCKET` | empty | `/run/signer/miko.sock` with Docker |
+| `LIVE_BUY_SLIPPAGE_BPS` | `1000` | Worst price accepted when buying (1000 = 10%) |
+| `LIVE_SELL_SLIPPAGE_BPS` | `2000` | Same for selling; wider so exits get through |
+
+In `signer.env` (copy `signer.env.example`; only the signer reads it):
+
+| Variable | What to put | Where to get it |
+|----------|-------------|-----------------|
+| `SIGNER_PASSPHRASE` | 16+ characters, kept safe | `openssl rand -hex 32` |
+| `SOLANA_RPC_URL` | RPC address with your key | Same Helius account |
+
 ## Feeds
 | Variable | Default | Where to get it |
 |----------|---------|-----------------|

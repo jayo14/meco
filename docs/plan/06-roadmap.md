@@ -31,6 +31,12 @@ group bot, in practice mode. Limits are in US dollars until the trading wallet e
 adds the SOL limits in the signer, and the wallet and Money screens. Still to do: an append-only
 audit log of logins and limit changes (with Batch 5).
 
+**Batch 5 is done** (2026-12-22). The signer, real swaps through Jupiter, restart reconciliation,
+the Money screen and the audit log. Differences from the plan: live trading is switched on with
+`LIVE_TRADING=true` on the server, not by a confirmation screen; devnet was not reachable, so it is
+tested against a stand-in chain and recorded Jupiter transactions. Not yet done: one tiny round trip
+on mainnet with the owner's SOL, and a real Phantom deposit.
+
 ## Honest expectation for Dec 31
 Autonomous **practice** trading with a usable web client is achievable. Live trading with tiny
 caps is possible but tight. Profit is not something the schedule can deliver: by Dec 31 there will
