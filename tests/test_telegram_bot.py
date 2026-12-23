@@ -1,5 +1,6 @@
 import json
 import time
+from datetime import timedelta
 
 import httpx
 import pytest_asyncio
@@ -101,3 +102,12 @@ async def test_a_link_code_works_once(bot):
 def test_bot_tokens_are_removed_from_logs():
     line = f"POST https://api.telegram.org/bot{TOKEN}/getUpdates"
     assert TOKEN not in redact_sensitive_string(line)
+
+
+async def test_reports_say_when_the_money_is_real(bot):
+    assert "(practice)" in bot.status_text()
+    bot.state.paper_engine.live = True
+    assert "(real money)" in bot.status_text()
+    bot._day -= timedelta(days=1)
+    bot._report_new_day()
+    assert bot._outbox.get_nowait().startswith("Real money results for ")

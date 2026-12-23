@@ -45,6 +45,9 @@ class TelegramBot:
         if not self._outbox.full():
             self._outbox.put_nowait(text)
 
+    def _mode(self) -> str:
+        return "real money" if self.state.paper_engine.live else "practice"
+
     async def run(self) -> None:
         await asyncio.gather(self._poll_forever(), self._send_forever())
 
@@ -88,7 +91,7 @@ class TelegramBot:
             return
         account = self.state.paper_engine.account
         result = account.daily_realised_pnl.get(self._day.isoformat(), 0)
-        self.notify(f"Practice results for {self._day}: ${result} realised.")
+        self.notify(f"{self._mode().capitalize()} results for {self._day}: ${result} realised.")
         self._day = today
 
     async def _send(self, link: BotLink, chat_id: int, text: str) -> None:
@@ -158,7 +161,8 @@ class TelegramBot:
         paused = self.state.is_paper_trading_paused
         snapshot = engine.get_portfolio_snapshot()
         return (
-            f"Miko is {'STOPPED' if stopped else 'paused' if paused else 'running'} (practice).\n"
+            f"Miko is {'STOPPED' if stopped else 'paused' if paused else 'running'} "
+            f"({self._mode()}).\n"
             f"Open trades: {len(engine.position_manager.open_positions)}\n"
             f"Balance: ${snapshot.net_equity}\n"
             f"Realised so far: ${snapshot.realised_pnl}"
