@@ -35,6 +35,7 @@ from app.agents.models import TokenInvestigationRequest
 from app.agents.orchestrator import AgentOrchestrator
 from app.agents.review import TradeReview, TradeReviewer
 from app.database.models import (
+    DiscoveryEvent,
     EnrichmentTask,
     Token,
     TokenDecisionRecord,
@@ -45,6 +46,7 @@ from app.decision.engine import DecisionEngine
 from app.decision.models import DecisionOutcome, TokenDecisionInput, TokenDecisionResult
 from app.intelligence.lifecycle import TokenLifecycleState
 from app.intelligence.liquidity import capture_token_liquidity_snapshot
+from app.intelligence.orchestrator import enrich_token
 from app.learning.service import Learner
 from app.market.dexscreener import MarketPair, get_token_pairs
 from app.market.snapshot import select_primary_pair
@@ -68,6 +70,10 @@ logger = logging.getLogger("meco.pipeline")
 SELL_RETRY_SECONDS = 30.0
 # Practice assumes a large account. A real wallet starts small; below this, fees dominate.
 LIVE_MIN_TRADE_USD = Decimal(2)
+# A call older than this is no longer worth acting on.
+CALL_MAX_AGE = timedelta(minutes=5)
+# A called coin that cannot be judged yet (often: no pool so far) is tried again after this.
+CALL_RETRY_SECONDS = 15.0
 
 PairsFetcher = Callable[[str], Awaitable[list[MarketPair]]]
 RouteCheck = Callable[[str], Awaitable[RouteVerdict]]
@@ -82,6 +88,7 @@ _DECIDABLE_STATES = (
 @dataclass
 class PipelineConfig:
     decision_interval: float = 10.0
+    call_interval: float = 1.0
     monitor_interval: float = 2.0
     snapshot_interval: float = 300.0
     batch_size: int = 5
@@ -158,6 +165,8 @@ class TradingPipeline:
         self._in_flight = 0  # real swaps whose outcome is not yet in the ledger
         self._selling: set[str] = set()
         self._retry_sell_at: dict[str, float] = {}
+        self._retry_call_at: dict[str, float] = {}
+        self._entry_lock = asyncio.Lock()  # one buy at a time, so limits see the one before
         self._reviews: set[asyncio.Task] = set()
         self.notify: Callable[[str], None] = lambda _text: None  # trade reports (Telegram)
         self._ruled_at_entry: set[str] = set()  # decision ids
@@ -188,6 +197,7 @@ class TradingPipeline:
         self._running = True
         await self.recover()
         self._tasks = [
+            asyncio.create_task(self._loop(self.run_call_cycle, self.config.call_interval, "calls")),
             asyncio.create_task(self._loop(self.run_decision_cycle, self.config.decision_interval, "decision")),
             asyncio.create_task(self._loop(self.run_monitor_cycle, self.config.monitor_interval, "monitor")),
             asyncio.create_task(self._loop(self.snapshot_portfolio, self.config.snapshot_interval, "snapshot")),
@@ -309,6 +319,55 @@ class TradingPipeline:
             except Exception as exc:
                 self._record_error(f"evaluating {mint[:10]}…: {exc}")
                 logger.exception("Evaluation failed for %s", mint)
+        return evaluated
+
+    async def run_call_cycle(self) -> list[str]:
+        """
+        A coin someone just called jumps the queue, however old it is or recently judged.
+        Calls are read from the database because the channel reader is a separate process.
+        """
+        if self._enrichment_paused():
+            return []
+        answered = (
+            select(TokenDecisionRecord.id)
+            .where(
+                TokenDecisionRecord.mint_address == DiscoveryEvent.mint_address,
+                TokenDecisionRecord.decision_timestamp >= DiscoveryEvent.received_at,
+            )
+            .exists()
+        )
+        stmt = (
+            select(Token.id, Token.mint_address)
+            .join(DiscoveryEvent, DiscoveryEvent.token_id == Token.id)
+            .where(
+                DiscoveryEvent.source == "telegram",
+                DiscoveryEvent.event_type == "signal_call",
+                DiscoveryEvent.received_at >= datetime.now(timezone.utc) - CALL_MAX_AGE,
+                ~answered,
+            )
+            .distinct()
+        )
+        async with self.session_factory() as session:
+            waiting = (await session.execute(stmt)).all()
+
+        evaluated: list[str] = []
+        for token_id, mint in waiting:
+            if time.monotonic() < self._retry_call_at.get(mint, 0.0):
+                continue
+            self._retry_call_at[mint] = time.monotonic() + CALL_RETRY_SECONDS
+            try:
+                async with self.session_factory() as session, session.begin():
+                    token = await session.get(Token, token_id)
+                    await enrich_token(session, token)
+                    tradable = token.lifecycle_state in _DECIDABLE_STATES
+                if tradable:
+                    await self.evaluate_token(token_id, mint)
+                    evaluated.append(mint)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._record_error(f"call for {mint[:10]}…: {exc}")
+                logger.exception("Could not act on the call for %s", mint)
         return evaluated
 
     async def evaluate_token(self, token_id: int, mint: str) -> TokenDecisionResult | None:
@@ -506,6 +565,15 @@ class TradingPipeline:
         decision: TokenDecisionResult,
         token_input: TokenDecisionInput,
         review: asyncio.Task | None = None,
+    ) -> list[PaperPosition]:
+        async with self._entry_lock:
+            return await self._try_enter(decision, token_input, review)
+
+    async def _try_enter(
+        self,
+        decision: TokenDecisionResult,
+        token_input: TokenDecisionInput,
+        review: asyncio.Task | None,
     ) -> list[PaperPosition]:
         mint = decision.mint_address
         if self._has_open_position(mint):

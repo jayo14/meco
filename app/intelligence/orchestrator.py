@@ -188,6 +188,42 @@ class EnrichmentTaskQueue:
         await session.flush()
 
 
+async def enrich_token(session: AsyncSession, token: Token) -> None:
+    """Gather everything a decision needs about one token and set its lifecycle state."""
+    # 1. Metadata Enrichment
+    await enrich_token_metadata(session, token=token)
+
+    # 2. On-Chain Security Audit
+    async with rpc_client() as rpc:
+        sec_prof = await audit_token_security(session, token=token, rpc_client=rpc)
+
+    # 3. Liquidity and Pool Intelligence
+    mkt_snap = await capture_token_liquidity_snapshot(session, token=token)
+
+    # 4. Holder and Wallet Intelligence
+    async with rpc_client() as rpc:
+        await capture_token_holder_snapshot(session, token=token, rpc_client=rpc)
+
+    # 5. Evaluate and Transition Lifecycle State
+    if sec_prof and sec_prof.risk_score >= 70.0:
+        to_state = TokenLifecycleState.SUSPICIOUS
+        reason = f"High risk score ({sec_prof.risk_score}) in security audit"
+    elif mkt_snap.liquidity_usd and mkt_snap.liquidity_usd > 0.0:
+        is_active = (mkt_snap.volume_5m or 0.0) > 0.0 or (mkt_snap.buys_5m or 0) > 0
+        to_state = (
+            TokenLifecycleState.TRADING_ACTIVE
+            if is_active
+            else TokenLifecycleState.LIQUIDITY_DETECTED
+        )
+        reason = f"Liquid pool detected on {mkt_snap.primary_dex_id} (${mkt_snap.liquidity_usd:,.2f})"
+    else:
+        to_state = TokenLifecycleState.POOL_NOT_FOUND
+        reason = "No liquid DEX pool found during snapshot"
+    await transition_lifecycle(session, token=token, to_state=to_state, reason=reason)
+
+    token.last_enriched_at = datetime.now(timezone.utc)
+
+
 class TokenIntelligenceOrchestrator:
     """
     Asynchronous durable orchestrator managing the token enrichment lifecycle.
@@ -265,50 +301,7 @@ class TokenIntelligenceOrchestrator:
                         await self.queue.fail_task(session, task.id, "Token not found in database")
                         return
 
-                    # 1. Metadata Enrichment
-                    await enrich_token_metadata(session, token=token)
-
-                    # 2. On-Chain Security Audit
-                    async with rpc_client() as rpc:
-                        sec_prof = await audit_token_security(session, token=token, rpc_client=rpc)
-
-                    # 3. Liquidity and Pool Intelligence
-                    mkt_snap = await capture_token_liquidity_snapshot(session, token=token)
-
-                    # 4. Holder and Wallet Intelligence
-                    async with rpc_client() as rpc:
-                        await capture_token_holder_snapshot(session, token=token, rpc_client=rpc)
-
-                    # 5. Evaluate and Transition Lifecycle State
-                    if sec_prof and sec_prof.risk_score >= 70.0:
-                        await transition_lifecycle(
-                            session,
-                            token=token,
-                            to_state=TokenLifecycleState.SUSPICIOUS,
-                            reason=f"High risk score ({sec_prof.risk_score}) in security audit",
-                        )
-                    elif mkt_snap.liquidity_usd and mkt_snap.liquidity_usd > 0.0:
-                        is_active = (mkt_snap.volume_5m or 0.0) > 0.0 or (mkt_snap.buys_5m or 0) > 0
-                        target_state = (
-                            TokenLifecycleState.TRADING_ACTIVE
-                            if is_active
-                            else TokenLifecycleState.LIQUIDITY_DETECTED
-                        )
-                        await transition_lifecycle(
-                            session,
-                            token=token,
-                            to_state=target_state,
-                            reason=f"Liquid pool detected on {mkt_snap.primary_dex_id} (${mkt_snap.liquidity_usd:,.2f})",
-                        )
-                    else:
-                        await transition_lifecycle(
-                            session,
-                            token=token,
-                            to_state=TokenLifecycleState.POOL_NOT_FOUND,
-                            reason="No liquid DEX pool found during snapshot",
-                        )
-
-                    token.last_enriched_at = datetime.now(timezone.utc)
+                    await enrich_token(session, token)
                     await self.queue.complete_task(session, task.id)
 
                 # 6. Schedule durable re-enrichment follow-ups (T+60s, T+5m)

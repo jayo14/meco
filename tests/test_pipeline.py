@@ -7,6 +7,7 @@ from typing import ClassVar
 
 import pytest
 import pytest_asyncio
+from solders.keypair import Keypair
 from sqlalchemy import delete, select
 
 from app.agents.review import TradeReview
@@ -16,6 +17,7 @@ from app.database.models import (
     PaperPositionRecord,
     PaperProposalRecord,
     PortfolioSnapshotRecord,
+    Signal,
     Token,
     TokenDecisionRecord,
     TokenHolderSnapshot,
@@ -23,11 +25,17 @@ from app.database.models import (
     TokenLifecycleEvent,
     TokenMarketSnapshot,
     TokenSecurityProfile,
+    TokenSource,
     TradeReviewRecord,
 )
 from app.database.session import SessionLocal
+from app.decision.bridge import build_decision_input_from_db
+from app.intelligence import liquidity
+from app.intelligence import orchestrator as intelligence
 from app.market.dexscreener import MarketPair
 from app.pipeline.service import PipelineConfig, TradingPipeline
+from app.solana.validator import MintInfo, MintValidationResult, MintValidationStatus
+from app.telegram import ingest
 from app.trading.engine import PaperTradingEngine
 from app.trading.models import ExitConditions, PositionStatus
 from app.trading.route_check import RouteVerdict
@@ -103,6 +111,24 @@ def test_stop_loss_exit_realises_loss_after_friction():
 
 # ---------------------------------------------------------------- DB-backed pipeline
 
+async def _purge(mint, started):
+    """Delete everything a test left behind for one coin."""
+    async with SessionLocal() as s:
+        tid = (await s.execute(select(Token.id).where(Token.mint_address == mint))).scalar_one()
+        # snapshots written by this test would otherwise outlive the positions deleted below
+        await s.execute(delete(PortfolioSnapshotRecord).where(PortfolioSnapshotRecord.timestamp >= started))
+        for m in (PaperProposalRecord, PaperPositionRecord, TokenDecisionRecord):
+            await s.execute(delete(m).where(m.mint_address == mint))
+        await s.execute(delete(Signal).where(Signal.token_address == mint))
+        inv_ids = (await s.execute(select(TokenInvestigation.id).where(TokenInvestigation.token_id == tid))).scalars().all()
+        if inv_ids:
+            await s.execute(delete(AgentInvestigationResult).where(AgentInvestigationResult.investigation_id.in_(inv_ids)))
+        for m in (TokenInvestigation, TokenHolderSnapshot, TokenMarketSnapshot, TokenSecurityProfile, TokenLifecycleEvent, DiscoveryEvent, TokenSource):
+            await s.execute(delete(m).where(m.token_id == tid))
+        await s.execute(delete(Token).where(Token.id == tid))
+        await s.commit()
+
+
 @pytest_asyncio.fixture
 async def enriched_token():
     now = datetime.now(timezone.utc)
@@ -130,19 +156,7 @@ async def enriched_token():
         await s.commit()
         tid = t.id
     yield tid, mint
-    async with SessionLocal() as s:
-        # snapshots written by this test would otherwise outlive the positions deleted below
-        await s.execute(delete(PortfolioSnapshotRecord).where(PortfolioSnapshotRecord.timestamp >= started))
-        await s.execute(delete(PaperProposalRecord).where(PaperProposalRecord.mint_address == mint))
-        await s.execute(delete(PaperPositionRecord).where(PaperPositionRecord.mint_address == mint))
-        await s.execute(delete(TokenDecisionRecord).where(TokenDecisionRecord.mint_address == mint))
-        inv_ids = (await s.execute(select(TokenInvestigation.id).where(TokenInvestigation.token_id == tid))).scalars().all()
-        if inv_ids:
-            await s.execute(delete(AgentInvestigationResult).where(AgentInvestigationResult.investigation_id.in_(inv_ids)))
-        for m in (TokenInvestigation, TokenHolderSnapshot, TokenMarketSnapshot, TokenSecurityProfile, TokenLifecycleEvent, DiscoveryEvent):
-            await s.execute(delete(m).where(m.token_id == tid))
-        await s.execute(delete(Token).where(Token.id == tid))
-        await s.commit()
+    await _purge(mint, started)
 
 
 def make_pipeline(mint, pairs, engine=None, venue=None, **cfg):
@@ -421,3 +435,86 @@ async def test_the_learned_filter_can_only_stop_a_buy(enriched_token):
 
     pipe.learner = Broken()
     assert await pipe._record_for_learning(None, type("D", (), {"mint_address": mint})) is False
+
+
+async def test_a_telegram_call_is_traded_at_once(monkeypatch):
+    """From the message to the position, with only the outside services faked."""
+    mint = str(Keypair().pubkey())
+    pairs = [make_pair(mint, vol5=90000.0, buys=400, sells=40, ch5=45.0, liq=150000.0)]
+
+    async def market(_mint):
+        return pairs
+
+    async def valid_mint(_mint):
+        return MintValidationResult(
+            status=MintValidationStatus.VALID,
+            mint_info=MintInfo(address=mint, decimals=6, supply=10**15),
+        )
+
+    async def nothing(*_args, **_kwargs):
+        return None
+
+    async def safe(session, *, token, rpc_client):
+        profile = TokenSecurityProfile(
+            token_id=token.id, mint_address=mint, token_program="Tokenkeg", is_mintable=False,
+            is_freezable=False, is_mutable=False, has_transfer_fee=False,
+            transfer_fee_basis_points=0, is_lp_burned_or_locked=True, risk_score=5.0,
+            updated_at=datetime.now(timezone.utc),
+        )
+        session.add(profile)
+        return profile
+
+    async def holders(session, *, token, rpc_client):
+        now = datetime.now(timezone.utc)
+        session.add(TokenHolderSnapshot(
+            token_id=token.id, mint_address=mint, total_holders_count=20,
+            top10_concentration_pct=35.0, top20_concentration_pct=50.0, deployer_holding_pct=0.0,
+            top_holders=[{"address": "h1", "pct_of_supply": 9.0, "is_known_pool": False}],
+            observed_at=now, created_at=now,
+        ))
+
+    monkeypatch.setattr(ingest, "get_mint_info", valid_mint)
+    monkeypatch.setattr(ingest, "get_token_pairs", market)
+    monkeypatch.setattr(ingest, "observe_signal", nothing)
+    monkeypatch.setattr(intelligence, "enrich_token_metadata", nothing)
+    monkeypatch.setattr(intelligence, "audit_token_security", safe)
+    monkeypatch.setattr(intelligence, "capture_token_holder_snapshot", holders)
+    monkeypatch.setattr(liquidity, "get_token_pairs", market)
+
+    # First seen long ago: the ordinary decision loop would never look at it again.
+    long_ago = datetime.now(timezone.utc) - timedelta(days=2)
+    async with SessionLocal() as s, s.begin():
+        s.add(Token(mint_address=mint, first_discovered_at=long_ago,
+                    first_discovery_source="pump_dot_fun", created_at=long_ago, updated_at=long_ago))
+
+    pipe, _ = make_pipeline(mint, pairs)
+    assert await pipe.run_decision_cycle([mint]) == []
+    await ingest.ingest_message(
+        chat_id=-100123, message_id=uuid.uuid4().int % 10**9,
+        text=f"new gem {mint}", date=datetime.now(timezone.utc),
+    )
+
+    assert await pipe.run_call_cycle() == [mint]
+    assert [p.mint_address for p in pipe.engine.position_manager.all_active_positions()] == [mint]
+    assert await pipe.run_call_cycle() == []  # answered
+    assert pipe.stats.positions_opened == 1
+    await _purge(mint, long_ago)
+
+
+async def test_two_paths_cannot_buy_the_same_coin_twice(enriched_token):
+    _, mint = enriched_token
+    hot = [make_pair(mint, vol5=90000.0, buys=400, sells=40, ch5=45.0, liq=150000.0)]
+    pipe, _ = make_pipeline(mint, hot, enable_trading=False)
+    async with SessionLocal() as s:
+        tid = (await s.execute(select(Token.id).where(Token.mint_address == mint))).scalar_one()
+    decision = await pipe.evaluate_token(tid, mint)
+    async with SessionLocal() as s:
+        token_input = await build_decision_input_from_db(s, mint)
+
+    async def slow_route_check(_mint):
+        await asyncio.sleep(0.05)
+        return RouteVerdict(True, "ok")
+
+    pipe.route_check = slow_route_check
+    await asyncio.gather(pipe.try_enter(decision, token_input), pipe.try_enter(decision, token_input))
+    assert pipe.stats.positions_opened == 1
