@@ -97,6 +97,12 @@ swap before signing it, enforces its own SOL limits and only ever withdraws to y
 6. Set `LIVE_TRADING=true` in `.env` and run the command from step 4 again. The badge at the top
    must say **REAL MONEY**. If it says PRACTICE, `docker compose logs app signer` says why.
 
+**Real money has to be earned.** Miko stays in practice until it has 200 finished practice trades
+over at least 7 days, a profit on the average trade after fees, and never fell more than 20% from
+its peak. The log says what is still missing. To go ahead anyway, knowing past data showed a loss,
+for example for one tiny round trip, set `LIVE_WITHOUT_PRACTICE_RECORD=true`. The signer's limits
+still apply.
+
 **Back up the wallet.** The key is stored encrypted on the server. Copy it somewhere else; with the
 passphrase it is the only way to recover the money if the server dies.
 ```bash

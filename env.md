@@ -55,7 +55,8 @@ In `.env`:
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `LIVE_TRADING` | `false` | `true` trades real money |
+| `LIVE_TRADING` | `false` | `true` trades real money, once practice has earned it |
+| `LIVE_WITHOUT_PRACTICE_RECORD` | `false` | `true` skips that requirement |
 | `SIGNER_SOCKET` | empty | `/run/signer/miko.sock` with Docker |
 | `LIVE_BUY_SLIPPAGE_BPS` | `1000` | Worst price accepted when buying (1000 = 10%) |
 | `LIVE_SELL_SLIPPAGE_BPS` | `2000` | Same for selling; wider so exits get through |

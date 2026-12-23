@@ -11,6 +11,7 @@ from app.database.models import PaperPositionRecord
 from app.market.jupiter import JupiterClient
 from app.trading.live import LiveVenue
 from app.trading.models import PositionStatus
+from app.trading.readiness import practice_shortfall
 from app.wallet.signer import SignerClient, SignerError
 
 logger = logging.getLogger("meco.trading.live")
@@ -35,6 +36,15 @@ async def build_venue(
                 holding,
             )
         return None
+    if not holding and not settings.live_without_practice_record:
+        shortfall = await practice_shortfall(session)
+        if shortfall:
+            logger.critical(
+                "LIVE_TRADING is on but practice has not earned it yet: %s. Staying in practice "
+                "mode. LIVE_WITHOUT_PRACTICE_RECORD=true overrides this.",
+                shortfall,
+            )
+            return None
     if not settings.signer_socket or not owner:
         problem = "no signer is configured" if not settings.signer_socket else "nobody has signed in"
     else:

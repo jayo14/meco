@@ -72,6 +72,8 @@ class Settings(BaseSettings):
 
     # Real money. Needs the signer, and an owner signed in once. See docs/DEPLOY.md.
     live_trading: bool = False
+    # Skips the practice record that real money otherwise requires (app/trading/readiness.py).
+    live_without_practice_record: bool = False
     signer_socket: str | None = None
     live_buy_slippage_bps: int = 1000
     live_sell_slippage_bps: int = 2000
